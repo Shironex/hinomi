@@ -57,7 +57,7 @@ Nothing is required to boot, but one value is needed before you can connect a so
 | `HINOMI_SECRET_KEY` | Encrypts source tokens at rest. Without it sources cannot be connected. |
 | `HINOMI_SHUTDOWN_TIMEOUT_SECONDS` | Keep it below your stop grace period (default `25`). |
 | `HINOMI_TRUSTED_PROXIES`, `HINOMI_CF_ACCESS_TEAM_DOMAIN`, `HINOMI_CF_ACCESS_AUD` | Only for the access setups below. |
-| `HINOMI_ALLOWED_HOSTS` | Only when you open Hinomi by a DNS name that is not an IP address, `localhost`, a single label (MagicDNS short) name, a `*.ts.net` name or the public address under Settings, Notifications. Comma separated; `*.example.dev` for subdomains. Other Host names are refused (DNS rebinding guard), see [access.md](access.md#allowed-hosts-dns-rebinding). |
+| `HINOMI_ALLOWED_HOSTS` | Only when you open Hinomi by a DNS name that is not an IP address, `localhost`, a single label (MagicDNS short) name, a `*.ts.net` name or the public address under Settings, Notifications. Comma separated; `*.example.dev` for subdomains. Other Host names are refused (DNS rebinding guard), see [access.md](access.md#allowed-hosts-dns-rebinding). An entry that is not a host name stops startup with an error. |
 | `HINOMI_WEBHOOK_PORT` | Only for the optional [GitHub webhook](github-webhook.md) and the [webhook runner](runners.md#the-webhook-runner) callback: a second port that serves those two paths alone, the one thing safe to expose. |
 | `HINOMI_LOCAL_RUNNER` | `1` allows the [local runner](runners.md#the-local-runner), which applies fix plans on this host. Off by default; read its risks first. |
 | `HINOMI_LOCAL_RUNNER_CHECKS` | `1` also runs install scripts and checks on the host during a local run. Off by default. |
@@ -177,6 +177,8 @@ Connections the host makes itself (Tailscale in userspace networking mode, `tail
 HINOMI_TRUSTED_PROXIES=<bridge-gateway>   # for example the docker0 gateway
 ```
 
+A listed peer also skips the Host check (DNS rebinding guard), so a browser on the Docker host that reaches the port through that gateway is not protected against rebinding. If you do not need the login shown, leave the variable unset: the `*.ts.net` name of `tailscale serve` is allowed anyway.
+
 ### Cloudflare Access
 
 Put a Cloudflare Access application in front of the hostname (for example through a `cloudflared` tunnel), then give Hinomi the team name and the application's AUD tag so it verifies the signed token:
@@ -258,7 +260,20 @@ Migrations run on boot, so an upgrade is a redeploy of a newer image.
 
 Take a backup first; migrations only go forward. The container stops cleanly on SIGTERM, waiting for a running scan (see [Shutdown grace](#shutdown-grace)).
 
-**0.4.0: Host names and cross-site requests.** From 0.4.0 Hinomi refuses Host names it is not known by (`421`) and state-changing API requests sent by pages on other sites (`403`). Reaching it by IP and port (`http://<tailnet-ip>:3000`), `localhost`, a MagicDNS name, through a trusted proxy or a verified Cloudflare Access application needs no change. If you open it by any other name (a LAN name, a reverse proxy domain), set that name as the public address under Settings, Notifications, or add it to `HINOMI_ALLOWED_HOSTS` before you upgrade. The log names every refused host. Scripts that call the API with curl send no `Origin` or `Sec-Fetch-Site` and keep working. See [access.md](access.md#host-names-and-cross-site-requests).
+**0.4.0: Host names and cross-site requests.** From 0.4.0 Hinomi refuses Host names it is not known by (`421`) and state-changing API requests sent by pages on other sites (`403`). Reaching it by IP and port (`http://<tailnet-ip>:3000`), `localhost`, a MagicDNS name, through a trusted proxy or a verified Cloudflare Access application needs no change. If you open it by any other name (a LAN name, a reverse proxy domain), do one of these before you upgrade:
+
+- set that address as the public address under Settings, Notifications (for example `http://hinomi.lan`);
+- list the reverse proxy in `HINOMI_TRUSTED_PROXIES`, and make it send `X-Forwarded-Host` (and `X-Forwarded-Proto` for HTTPS) if it rewrites `Host`;
+- add the name to `HINOMI_ALLOWED_HOSTS`, which allows it as a Host and as a page origin.
+
+A plain HTTP proxy that rewrites `Host` (nginx's default `Host $proxy_host`) needs one of these, or every change in the UI is refused with `cross_site_request` while pages still load. If that already happened and the UI cannot save the public address, set it with curl, which sends no `Origin` and passes:
+
+```sh
+curl -X PATCH http://<hinomi-address>/api/notifications/settings \
+  -H 'content-type: application/json' -d '{"publicBaseUrl":"http://hinomi.lan"}'
+```
+
+The log names every refused host. Scripts that call the API with curl send no `Origin` or `Sec-Fetch-Site` and keep working. See [access.md](access.md#host-names-and-cross-site-requests).
 
 ### Backups
 
@@ -359,7 +374,7 @@ Only image only deployments are scanned; apps built from a repo are covered by t
 | Every repo shows "alerts unknown" | The token or App lacks Administration (read). |
 | Sidebar says the address is "unknown" | Request came from a bridge address (host-side proxy, `tailscale serve`, userspace Tailscale). See [access.md](access.md#behind-a-docker-port-mapping). |
 | The page answers `421` with `host_not_allowed` | You opened Hinomi by a name it does not know. Add it to `HINOMI_ALLOWED_HOSTS` (or set it as the public address under Settings, Notifications) and redeploy. The log names the refused host. |
-| A change in the UI fails with `cross_site_request` | The browser reported the request as coming from another site or origin: an embedding page, a sibling subdomain, or another port or scheme than the page. Open Hinomi at the address it serves and try again. |
+| A change in the UI fails with `cross_site_request`, pages load | The page's origin does not match what Hinomi sees, usually a proxy that rewrites `Host` (nginx's default). Set the address you open as the public address (if the UI refuses, use the curl command in [Upgrades](#upgrades)), or list the proxy in `HINOMI_TRUSTED_PROXIES` with `X-Forwarded-Host` set, or add the name to `HINOMI_ALLOWED_HOSTS`, then redeploy. |
 | Sidebar says "public" in red | The app is reachable from the internet. Remove the domain and public port mapping, or put Access in front. |
 | "Header seen, not verified" | Cloudflare Access variables not set, or the signing keys could not be fetched. Check both variables and outbound access to `<team>.cloudflareaccess.com`. |
 | Scans fail with rate limit errors | Raise the scan interval under Settings. GitHub allows more requests with a token; OSV.dev lookups retry on their own after a 429. |

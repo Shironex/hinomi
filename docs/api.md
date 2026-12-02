@@ -25,7 +25,7 @@ Hinomi has no login yet. Run it behind Tailscale or Cloudflare Access and never 
 | `not_supported` | 400 | For example a connection test for OSV.dev |
 | `unauthorized` | 401 | The [MCP endpoint](mcp.md) got a missing or wrong bearer token |
 | `forbidden` | 403 | The MCP endpoint got a request from a web page whose origin (scheme, host and port) is not this Hinomi's public address |
-| `cross_site_request` | 403 | A `POST`, `PUT`, `PATCH` or `DELETE` a browser sent from another site: `Sec-Fetch-Site` is `cross-site` or `same-site`, or (without it) the `Origin` is neither the public address nor the request's own origin. See [access.md](access.md#cross-site-writes) |
+| `cross_site_request` | 403 | A `POST`, `PUT`, `PATCH` or `DELETE` a browser sent from another site: `Sec-Fetch-Site` is `cross-site` or `same-site`, or (when it is absent, as over plain HTTP) the `Origin` is not the public address, the request's own origin or a name listed in `HINOMI_ALLOWED_HOSTS`. See [access.md](access.md#cross-site-writes) |
 | `host_not_allowed` | 421 | The `Host` header is not a name Hinomi is known by (DNS rebinding guard), on any route but the webhook receivers. Add the name to `HINOMI_ALLOWED_HOSTS`; see [access.md](access.md#allowed-hosts-dns-rebinding) |
 | `not_found` | 404 | Unknown route or id |
 | `conflict` | 409 | Duplicate source name, or a state change the finding does not allow |
