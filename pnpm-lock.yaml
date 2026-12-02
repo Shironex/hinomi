@@ -25,8 +25,8 @@ importers:
         specifier: ^0.3.4
         version: 0.3.4(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
       '@noctcore/eslint-plugin-async-safety':
-        specifier: ^0.4.2
-        version: 0.4.2(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
+        specifier: ^1.0.0
+        version: 1.0.0(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
       '@noctcore/eslint-plugin-code-quality':
         specifier: ^0.4.2
         version: 0.4.2(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
@@ -1124,11 +1124,11 @@ packages:
       eslint: '>=9.0.0'
       typescript: '>=5.0.0'
 
-  '@noctcore/eslint-plugin-async-safety@0.4.2':
-    resolution: {integrity: sha512-wHnZnajlhKxug0r/hf8ro85fu0x8Rcb36Va40r48w1iBnPQicM0s/E2J2Ew7aVr2eNAbELautTL33H05j8VIlQ==}
+  '@noctcore/eslint-plugin-async-safety@1.0.0':
+    resolution: {integrity: sha512-puCt1XfsKjf8xRI8XBe6bYZLpN9RkyvH9pyJWF1e6ZB/ihx5sLDJnVWCFpcWetchvkakt/I/tIvMMA1tg1GQUA==}
     peerDependencies:
-      eslint: '>=9.0.0'
-      typescript: '>=5.0.0'
+      eslint: '>=9.0.0 <11'
+      typescript: '>=5.0.0 <7'
 
   '@noctcore/eslint-plugin-code-quality@0.4.2':
     resolution: {integrity: sha512-BTeVy8uBWchXpyH5NJmXXrGxIMqmiSoFN+qQRuDDHgH9m2mdU2RDnCa9/fJTvwAEVnhDQCzbvNftmaHvL8ndWw==}
@@ -1171,6 +1171,12 @@ packages:
     peerDependencies:
       eslint: '>=9.0.0'
       typescript: '>=5.0.0'
+
+  '@noctcore/eslint-utils@0.2.0':
+    resolution: {integrity: sha512-BX1eS/5GEd+Hq7DEY+3y2LNXuuKvGr3SgBQB/GmMCv3cqvPsozTBLqP2wjCGt69ZibltePspwvYvUv+C5Bhhjg==}
+    peerDependencies:
+      eslint: '>=9.0.0 <11'
+      typescript: '>=5.0.0 <7'
 
   '@noctcore/showcase-kit@0.3.1':
     resolution: {integrity: sha512-HKsjHUxPUUgM7ExHopcaLr0S+JuEb3oVNjQmIxqQm4LtxbMhRl9D45uI3p4oLlUUf/GEZWJ4e5C+EpMmqCH3pg==}
@@ -5172,13 +5178,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@noctcore/eslint-plugin-async-safety@0.4.2(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)':
+  '@noctcore/eslint-plugin-async-safety@1.0.0(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)':
     dependencies:
-      '@noctcore/eslint-utils': 0.1.2(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.72.1(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
+      '@noctcore/eslint-utils': 0.2.0(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.74.0(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
       eslint: 10.15.0(jiti@2.7.0)
       typescript: 6.0.3
     transitivePeerDependencies:
+      - '@typescript/native'
       - supports-color
 
   '@noctcore/eslint-plugin-code-quality@0.4.2(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)':
@@ -5241,6 +5248,15 @@ snapshots:
       eslint: 10.15.0(jiti@2.7.0)
       typescript: 6.0.3
     transitivePeerDependencies:
+      - supports-color
+
+  '@noctcore/eslint-utils@0.2.0(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)':
+    dependencies:
+      '@typescript-eslint/utils': 8.74.0(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3)
+      eslint: 10.15.0(jiti@2.7.0)
+      typescript: 6.0.3
+    transitivePeerDependencies:
+      - '@typescript/native'
       - supports-color
 
   '@noctcore/showcase-kit@0.3.1(@types/node@26.6.10)(playwright@1.65.1)':
