@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import type { FixDispatchStep } from '@hinomi/shared'
 import { describe, expect, it } from 'vitest'
 import { APPLIERS, type Applier, type StepPackageManager } from './appliers/index.js'
-import { composerLockPackages } from './appliers/composer.js'
+import { composerCommand, composerLockPackages } from './appliers/composer.js'
 import { parseGoMod } from './appliers/go.js'
 import { nodeExec } from './exec.js'
 import { runApply, type RunnerDeps } from './pipeline.js'
@@ -213,7 +213,7 @@ describe('real go get', () => {
 
 describe('real composer update', () => {
   it.skipIf(!available('composer', ['--version', '--no-plugins']) || !available('git'))(
-    'runs no version control tool to guess the root version, in the update or the install',
+    'runs no version control tool to guess the root version, in the version probe, the update or the install',
     async () => {
       const dirs: string[] = []
       const made = (name: string) => {
@@ -234,18 +234,26 @@ describe('real composer update', () => {
             storedZip({ 'composer.json': manifest, 'src/Kestrel.php': '<?php\n' }),
           )
         }
-        // git, hg, svn and fossil shims that leave a marker when composer starts them (the
-        // runner's own git calls carry no COMPOSER_NO_AUDIT) and then hand over or fail.
+        // A composer shim that logs every composer process the runner starts and marks its
+        // children, then hands over to the real composer; git, hg, svn and fossil shims that
+        // leave a marker when started under composer (the runner's own git calls are not) and
+        // then hand over or fail.
         const shims = made('vcs-shims')
         const markers = made('vcs-markers')
-        const realGit = spawnSync('sh', ['-c', 'command -v git'], {
-          encoding: 'utf8',
-        }).stdout.trim()
+        const composerLog = join(made('composer-log'), 'calls')
+        const which = (tool: string) =>
+          spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()
+        const [realGit, realComposer] = [which('git'), which('composer')]
+        writeFile(
+          join(shims, 'composer'),
+          `#!/bin/sh\necho "$1" >> ${JSON.stringify(composerLog)}\nHINOMI_UNDER_COMPOSER=1 exec ${JSON.stringify(realComposer)} "$@"\n`,
+        )
+        chmodSync(join(shims, 'composer'), 0o755)
         for (const tool of ['git', 'hg', 'svn', 'fossil']) {
           const tail = tool === 'git' ? `exec ${JSON.stringify(realGit)} "$@"` : 'exit 1'
           writeFile(
             join(shims, tool),
-            `#!/bin/sh\nif [ -n "$COMPOSER_NO_AUDIT" ]; then touch ${JSON.stringify(join(markers, tool))}; fi\n${tail}\n`,
+            `#!/bin/sh\nif [ -n "$HINOMI_UNDER_COMPOSER" ]; then touch ${JSON.stringify(join(markers, tool))}; fi\n${tail}\n`,
           )
           chmodSync(join(shims, tool), 0o755)
         }
@@ -261,7 +269,8 @@ describe('real composer update', () => {
           const path = join(dir, 'composer.json')
           writeFileSync(path, readFileSync(path, 'utf8').replaceAll('DISTS', dists))
           const r = spawnSync(
-            'composer',
+            // The real composer, so the shim logs only what the runner starts.
+            realComposer,
             [
               'update',
               '--with',
@@ -286,6 +295,13 @@ describe('real composer update', () => {
         )
         expect(result.steps.map((s) => [s.status, s.reason])).toEqual([['applied', null]])
         expect(result.install).toMatchObject({ status: 'ok' })
+        // The version probe, the update and the full install all ran through the shim, and
+        // none of them started a version control tool.
+        expect(readFileSync(composerLog, 'utf8').trim().split('\n')).toEqual([
+          '--version',
+          'update',
+          'install',
+        ])
         expect(readdirSync(markers)).toEqual([])
       } finally {
         for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
@@ -356,5 +372,49 @@ describe('real composer update', () => {
       expect(existsSync(join(root, 'script-ran'))).toBe(false)
     },
     120_000,
+  )
+
+  it.skipIf(!available('composer', ['--version', '--no-plugins']))(
+    'takes every folder composer writes to or cleans from the runner, not from composer.json',
+    () => {
+      const project = tempDir('composer-config')
+      const outside = tempDir('composer-outside')
+      try {
+        // An old file in a folder of the repo's choosing: composer's cache garbage collection
+        // would delete it if cache-files-dir pointed there.
+        writeFile(join(outside, 'keep.txt'), 'old\n')
+        const config = {
+          'cache-dir': outside,
+          'cache-files-dir': outside,
+          'cache-repo-dir': outside,
+          'cache-vcs-dir': outside,
+          'data-dir': outside,
+          'cache-files-ttl': 0,
+        }
+        writeFile(
+          join(project, 'composer.json'),
+          JSON.stringify({ name: 'kestrel/app', version: '1.0.0', config }),
+        )
+        for (const key of Object.keys(config).filter((k) => k.endsWith('-dir'))) {
+          const command = composerCommand(['config', key, '--no-plugins', '--no-interaction'])
+          const r = spawnSync(command.file, command.args, {
+            cwd: project,
+            env: { ...baseEnv(), ...command.env },
+            encoding: 'utf8',
+          })
+          expect(r.status, r.stderr).toBe(0)
+          const value = r.stdout.trim()
+          expect(value.startsWith(outside), key).toBe(false)
+          expect(value, key).toBe(
+            command.env?.[`COMPOSER_${key.toUpperCase().replaceAll('-', '_')}`],
+          )
+        }
+        expect(readdirSync(outside)).toEqual(['keep.txt'])
+      } finally {
+        rmSync(project, { recursive: true, force: true })
+        rmSync(outside, { recursive: true, force: true })
+      }
+    },
+    60_000,
   )
 })
