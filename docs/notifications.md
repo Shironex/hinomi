@@ -113,6 +113,8 @@ Hinomi usually sits on a private network next to databases, admin panels and the
 
 These requests never go through a proxy from the environment: with `NODE_USE_ENV_PROXY` set, `HTTP_PROXY` and `HTTPS_PROXY` are ignored for them, because the proxy would resolve the host and the address check would never run. Channels that allow private addresses use the normal `fetch` and follow the proxy settings.
 
+This is a change for Discord channels that existed before the other channels were added: Discord used to send with the normal `fetch` and so followed `HTTP_PROXY` and `HTTPS_PROXY`. Discord, Slack, Telegram, web push and any ntfy, Gotify or webhook channel without **allow private addresses** now connect directly and ignore those settings. On a deployment that reaches the internet only through an egress proxy, these channels fail until the container can reach their hosts directly (or you turn on **allow private addresses** where the channel offers it, which only suits a server on your own network).
+
 A generic webhook, ntfy or Gotify channel can be set to **allow private addresses**, for a server on your own network (`http://gotify.lan`, `http://10.0.0.8:8080`). Only turn it on for such a server. Discord, Slack, Telegram and web push always post to their public service. A generic webhook saved before this setting existed keeps reaching private addresses (it always could); turn the setting off on it once its URL is public.
 
 ## Discord
