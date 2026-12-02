@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FixDispatchStep } from '@hinomi/shared'
@@ -50,10 +50,10 @@ export const COMPOSER_ENV: Readonly<Record<string, string>> = {
  * auth; composer already ignores a `home` set in composer.json). All live in one folder of this
  * runner process, outside every checkout.
  */
-let runnerDirs: Readonly<Record<string, string>> | null = null
+let runnerDirs: { base: string; dirs: Readonly<Record<string, string>> } | null = null
 
 function composerDirs(): Readonly<Record<string, string>> {
-  if (runnerDirs) return runnerDirs
+  if (runnerDirs) return runnerDirs.dirs
   const base = mkdtempSync(join(tmpdir(), 'hinomi-composer-'))
   const dirs = {
     COMPOSER_HOME: join(base, 'home'),
@@ -64,8 +64,20 @@ function composerDirs(): Readonly<Record<string, string>> {
     COMPOSER_CACHE_VCS_DIR: join(base, 'cache', 'vcs'),
   }
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true })
-  runnerDirs = dirs
+  runnerDirs = { base, dirs }
   return dirs
+}
+
+/**
+ * Removes the folder composerDirs created (cache, data, home), when there is one: the step is
+ * over, and with it every composer process. Only the exact path this process made is removed,
+ * and the next composer command makes a new one.
+ */
+export function removeComposerDirs(): void {
+  if (!runnerDirs) return
+  const { base } = runnerDirs
+  runnerDirs = null
+  rmSync(base, { recursive: true, force: true })
 }
 
 /**

@@ -4,6 +4,7 @@ import { FixPayloadError, currentTime, parseFixResult } from '@hinomi/shared'
 import { consoleLogger, getInput, writeOutputs, type Env } from './actions-io.js'
 import { PATCH_FILE, RESULT_FILE, writeArtifacts, writeResult } from './artifacts.js'
 import { FixRunnerError } from './errors.js'
+import { removeComposerDirs } from './appliers/composer.js'
 import { nodeExec } from './exec.js'
 import { runAgentStep } from './majors.js'
 import { runApply, runChecks, runDetect, type DispatchInputs, type FixScope } from './pipeline.js'
@@ -216,5 +217,8 @@ export async function main(io: MainIo): Promise<number> {
     outputs.rejected = String(known)
     flush()
     return 1
+  } finally {
+    // The folder composer cached and kept its global config in, whichever way the step ended.
+    removeComposerDirs()
   }
 }

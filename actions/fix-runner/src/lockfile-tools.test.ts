@@ -1,12 +1,14 @@
-import { mkdirSync, mkdtempSync, readdirSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { parseFixResult, type FixDispatchStep } from '@hinomi/shared'
 import { describe, expect, it } from 'vitest'
 import {
   composerApplier,
+  composerCommand,
   composerLockPackages,
   configProblem,
+  removeComposerDirs,
   repositoryProblem,
   rootVersionOf,
 } from './appliers/composer.js'
@@ -14,6 +16,7 @@ import { GO_ENV, parseGoMod } from './appliers/go.js'
 import { requirementPins } from './appliers/pip.js'
 import { detectProject } from './detect.js'
 import { isAllowedPatchPath } from './patch.js'
+import { main } from './main.js'
 import { runApply, versionLine } from './pipeline.js'
 import {
   GO_PROXY,
@@ -27,6 +30,7 @@ import { nodeRepoFs } from './repo-fs.js'
 import {
   FIXTURES,
   NOW,
+  REPO,
   argv,
   daysAgo,
   deps,
@@ -615,6 +619,39 @@ describe('composer bump-after-update', () => {
     expect(result.steps[0]).toMatchObject({ status: 'failed', reason: 'install_failed' })
     expect(result.steps[0]?.detail).toContain('composer.json')
     expect(result.patch).toBeNull()
+  })
+})
+
+describe('composer temp folder', () => {
+  it('is removed with the exact path that was made, and made again when needed', () => {
+    const env = composerCommand(['--version']).env ?? {}
+    const home = env.COMPOSER_HOME ?? ''
+    const base = dirname(home)
+    expect(existsSync(home)).toBe(true)
+    expect(base.startsWith(join(tmpdir(), 'hinomi-composer-'))).toBe(true)
+    removeComposerDirs()
+    expect(existsSync(base)).toBe(false)
+    removeComposerDirs()
+    const again = composerCommand(['--version']).env?.COMPOSER_HOME ?? ''
+    expect(existsSync(again)).toBe(true)
+    removeComposerDirs()
+    expect(existsSync(dirname(again))).toBe(false)
+  })
+
+  it.each([
+    ['a finished step', { INPUT_STEP: 'detect', INPUT_PLAN: JSON.stringify(dispatch([])) }, 0],
+    ['a failed step', { INPUT_STEP: 'nonsense', INPUT_PLAN: 'not json' }, 1],
+  ])('is removed by the action after %s', async (_label, inputsEnv, code) => {
+    const base = dirname(composerCommand(['--version']).env?.COMPOSER_HOME ?? '')
+    expect(existsSync(base)).toBe(true)
+    const root = await fixtureRepo('composer-project')
+    const exit = await main({
+      env: { GITHUB_WORKSPACE: root, GITHUB_REPOSITORY: REPO, ...inputsEnv },
+      write: () => {},
+      fetch: () => Promise.reject(new Error('no network in tests')),
+    })
+    expect(exit).toBe(code)
+    expect(existsSync(base)).toBe(false)
   })
 })
 
