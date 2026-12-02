@@ -187,6 +187,10 @@ HINOMI_CF_ACCESS_AUD=<Application Audience (AUD) tag>
 
 Set both or neither; one alone is a startup error. The AUD tag is under Access controls, Applications, your app, Basic information. Without these the header is only reported as "seen, not verified". Behind a `cloudflared` tunnel the peer is the tunnel container, so also list its network in `HINOMI_TRUSTED_PROXIES` if you want the client address.
 
+### Agents (MCP)
+
+The optional [MCP endpoint](mcp.md) at `/mcp` is on the main port, so it has exactly the protection of the UI: agents reach it over your tailnet or through your protected proxy, with a bearer token on top. Never expose it on its own. Behind Cloudflare Access a command line agent needs a service token, see [mcp.md](mcp.md#where-it-can-be-reached).
+
 ## Install as an app
 
 The web app is an installable PWA: it gets its own window or home screen icon, and it keeps the app shell (not your data) cached so it opens when the server is unreachable. It shows an offline notice then, and loads live data again when the connection is back.
