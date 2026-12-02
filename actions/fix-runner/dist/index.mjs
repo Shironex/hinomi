@@ -15387,7 +15387,7 @@ function objectAt(parent, key) {
 
 // src/semver.ts
 const EXACT = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-function parseVersion(text) {
+function parseVersion$1(text) {
 	const match = EXACT.exec(text.trim());
 	if (!match) return null;
 	return {
@@ -15406,8 +15406,8 @@ function compareIdentifiers(a, b) {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 function compareVersions(a, b) {
-	const left = parseVersion(a);
-	const right = parseVersion(b);
+	const left = parseVersion$1(a);
+	const right = parseVersion$1(b);
 	if (!left || !right) return left ? 1 : right ? -1 : 0;
 	const core = left.major - right.major || left.minor - right.minor || left.patch - right.patch;
 	if (core !== 0) return core;
@@ -15793,7 +15793,7 @@ function bunLockVersions(text, packageName) {
 	for (const entry of Object.values(doc.packages)) {
 		if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
 		const split = splitAtVersion(entry[0]);
-		if (split?.name === packageName && parseVersion(split.version)) versions.add(split.version);
+		if (split?.name === packageName && parseVersion$1(split.version)) versions.add(split.version);
 	}
 	return [...versions];
 }
@@ -15801,7 +15801,7 @@ function bunListVersions(output, packageName) {
 	const versions = /* @__PURE__ */ new Set();
 	for (const line of output.split(/\r?\n/)) {
 		const split = splitAtVersion(line.replace(/^[\s│├└─]+/, "").trim());
-		if (split?.name === packageName && parseVersion(split.version)) versions.add(split.version);
+		if (split?.name === packageName && parseVersion$1(split.version)) versions.add(split.version);
 	}
 	return [...versions];
 }
@@ -16314,7 +16314,7 @@ function cargoLockVersions(text, crateName) {
 	return [...new Set(versions)];
 }
 function compatBucket(version) {
-	const parsed = parseVersion(version);
+	const parsed = parseVersion$1(version);
 	if (!parsed) return null;
 	if (parsed.major > 0) return String(parsed.major);
 	if (parsed.minor > 0) return `0.${parsed.minor}`;
@@ -16718,6 +16718,172 @@ const cargoApplier = {
 	}
 };
 
+// src/php-version.ts
+const DEFAULT_PHP_VERSION = "8.4";
+const COMPOSER_MIN_PHP = "7.2";
+const PHP_LINES = [
+	"7.2",
+	"7.3",
+	"7.4",
+	"8.0",
+	"8.1",
+	"8.2",
+	"8.3",
+	"8.4",
+	"8.5"
+];
+const NEWEST_PATCH = 9999;
+const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+function parseVersion(text) {
+	const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.\d+)?$/.exec(text.replace(/@\w+$/, ""));
+	if (!match) return null;
+	const parts = match[3] !== void 0 ? 3 : match[2] !== void 0 ? 2 : 1;
+	return {
+		version: [
+			Number(match[1]),
+			Number(match[2] ?? 0),
+			Number(match[3] ?? 0)
+		],
+		parts
+	};
+}
+const range = (low, high) => (v) => compare(v, low) >= 0 && (high === null || compare(v, high) < 0);
+function atom(text) {
+	if (text === "*" || text === "") return () => true;
+	const wildcard = /^v?(\d+)(?:\.(\d+))?\.\*$/.exec(text);
+	if (wildcard) {
+		const major = Number(wildcard[1]);
+		if (wildcard[2] === void 0) return range([
+			major,
+			0,
+			0
+		], [
+			major + 1,
+			0,
+			0
+		]);
+		const minor = Number(wildcard[2]);
+		return range([
+			major,
+			minor,
+			0
+		], [
+			major,
+			minor + 1,
+			0
+		]);
+	}
+	const op = /^(>=|<=|>|<|!=|==|=|\^|~)?\s*(.+)$/.exec(text);
+	const parsed = op?.[2] ? parseVersion(op[2]) : null;
+	if (!op || !parsed) return null;
+	const { version: x, parts } = parsed;
+	switch (op[1]) {
+		case ">=": return (v) => compare(v, x) >= 0;
+		case ">": return (v) => compare(v, x) > 0;
+		case "<=": return (v) => compare(v, x) <= 0;
+		case "<": return (v) => compare(v, x) < 0;
+		case "!=": return (v) => compare(v, x) !== 0;
+		case "^":
+			if (x[0] > 0) return range(x, [
+				x[0] + 1,
+				0,
+				0
+			]);
+			if (x[1] > 0) return range(x, [
+				0,
+				x[1] + 1,
+				0
+			]);
+			return range(x, [
+				0,
+				0,
+				x[2] + 1
+			]);
+		case "~": return parts < 3 ? range(x, [
+			x[0] + 1,
+			0,
+			0
+		]) : range(x, [
+			x[0],
+			x[1] + 1,
+			0
+		]);
+		default: return (v) => compare(v, x) === 0;
+	}
+}
+function composerConstraint(text) {
+	const alternatives = text.split(/\s*\|\|?\s*/).map((alternative) => {
+		const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(alternative.trim());
+		if (hyphen?.[1] && hyphen[2]) {
+			const low = parseVersion(hyphen[1]);
+			const high = parseVersion(hyphen[2]);
+			if (!low || !high) return null;
+			const top = high.parts === 3 ? high.version : high.parts === 2 ? [
+				high.version[0],
+				high.version[1] + 1,
+				0
+			] : [
+				high.version[0] + 1,
+				0,
+				0
+			];
+			return (v) => compare(v, low.version) >= 0 && (high.parts === 3 ? compare(v, top) <= 0 : compare(v, top) < 0);
+		}
+		const atoms = alternative.trim().replace(/(>=|<=|>|<|!=|==|=|\^|~)\s+/g, "$1").split(/[\s,]+/).filter((part) => part !== "").map(atom);
+		if (atoms.some((test) => test === null)) return null;
+		return (v) => atoms.every((test) => test?.(v) ?? false);
+	});
+	if (alternatives.some((test) => test === null)) return null;
+	return (v) => alternatives.some((test) => test?.(v) ?? false);
+}
+const lineVersion = (line) => {
+	const [major = 0, minor = 0] = line.split(".").map(Number);
+	return [
+		major,
+		minor,
+		NEWEST_PATCH
+	];
+};
+function choosePhp(composerJson) {
+	const fallback = {
+		version: "8.4",
+		problem: null
+	};
+	if (composerJson === null) return fallback;
+	let data;
+	try {
+		data = parseJsonFile(composerJson).data;
+	} catch {
+		return fallback;
+	}
+	if (!isJsonObject(data)) return fallback;
+	const config = isJsonObject(data.config) ? data.config : null;
+	const platform = config && isJsonObject(config.platform) ? config.platform.php : void 0;
+	if (typeof platform === "string") {
+		const parsed = parseVersion(platform.trim());
+		if (parsed) {
+			const line = `${parsed.version[0]}.${parsed.version[1]}`;
+			return {
+				version: compare(lineVersion(line), lineVersion("7.2")) < 0 ? "7.2" : line,
+				problem: null
+			};
+		}
+	}
+	const require = isJsonObject(data.require) ? data.require.php : void 0;
+	if (typeof require !== "string" || !/\d/.test(require)) return fallback;
+	const test = composerConstraint(require.trim());
+	if (!test) return fallback;
+	const line = PHP_LINES.find((candidate) => test(lineVersion(candidate)));
+	if (line) return {
+		version: line,
+		problem: null
+	};
+	return {
+		version: "8.4",
+		problem: `composer.json requires PHP ${require.slice(0, 60)}, which the newest patch of no PHP line from ${PHP_LINES[0]} to ${PHP_LINES.at(-1) ?? ""} satisfies (composer needs PHP ${"7.2"}.5 or later)`
+	};
+}
+
 // src/appliers/composer.ts
 const COMPOSER_SAFE_FLAGS = [
 	"--no-scripts",
@@ -16830,17 +16996,23 @@ function composerUpdateCommand(steps) {
 		env: composerEnv()
 	};
 }
-function checkStep$2(step) {
+async function checkStep$2(ctx, step) {
 	const { apply } = step;
-	if (apply.type !== "lockfile_update" || apply.tool !== "composer") return Promise.resolve({
+	if (apply.type !== "lockfile_update" || apply.tool !== "composer") return {
 		status: "failed",
 		reason: "edit_failed",
 		detail: `${apply.type} is not a composer update`
-	});
-	return Promise.resolve({
+	};
+	const { problem } = choosePhp(await ctx.fs.read(repoJoin(ctx.root, "composer.json")));
+	if (problem) return {
+		status: "skipped",
+		reason: "manual_specifier",
+		detail: `Not updated by Hinomi: ${problem}`.slice(0, 500)
+	};
+	return {
 		status: "edited",
 		files: []
-	});
+	};
 }
 const composerApplier = {
 	packageManager: "composer",
@@ -16864,7 +17036,7 @@ const composerApplier = {
 		if (!await onlyPackagist(ctx)) return null;
 		return ctx.publishTimes.publishedAt(name.toLowerCase(), version, PACKAGIST_API);
 	},
-	applyStep: (_ctx, step) => checkStep$2(step),
+	applyStep: checkStep$2,
 	lockfileInstall(_ctx, { steps }) {
 		return composerUpdateCommand(steps) ?? [];
 	},
@@ -17683,7 +17855,7 @@ function parsePnpmPackageKey(key) {
 	const at = base.lastIndexOf("@");
 	if (at <= 0) return null;
 	const version = base.slice(at + 1);
-	return parseVersion(version) ? {
+	return parseVersion$1(version) ? {
 		name: base.slice(0, at),
 		version
 	} : null;
@@ -17794,7 +17966,7 @@ const pnpmApplier = {
 				exclude
 			};
 		}
-		const major = ctx.version ? parseVersion(ctx.version)?.major : void 0;
+		const major = ctx.version ? parseVersion$1(ctx.version)?.major : void 0;
 		if (major !== void 0 && major >= 11) return {
 			minutes: MINUTES_PER_DAY,
 			source: "pnpm default",
@@ -17925,7 +18097,7 @@ async function detectProject(fs, root, expected = null) {
 const BERRY_DEFAULT_GATE_SINCE = "4.15.0";
 const BERRY_DEFAULT_GATE_MINUTES = 1440;
 function lineOfVersion(version) {
-	const major = version ? parseVersion(version)?.major : void 0;
+	const major = version ? parseVersion$1(version)?.major : void 0;
 	if (major === void 0) return null;
 	return major >= 2 ? "berry" : "classic";
 }
@@ -17970,7 +18142,7 @@ function classicVersions(text, packageName) {
 			continue;
 		}
 		const version = matches ? /^ {2}version "?([^"\s]+)"?$/.exec(line)?.[1] : void 0;
-		if (version && parseVersion(version)) versions.add(version);
+		if (version && parseVersion$1(version)) versions.add(version);
 	}
 	return [...versions];
 }
@@ -17984,7 +18156,7 @@ function berryVersions(text, packageName) {
 		if (!split || split.name !== packageName) continue;
 		if (!(split.rest.startsWith("npm:") || split.rest.startsWith("patch:"))) continue;
 		const version = typeof entry.version === "string" ? entry.version : "";
-		if (parseVersion(version)) versions.add(version);
+		if (parseVersion$1(version)) versions.add(version);
 	}
 	return [...versions];
 }
@@ -18199,7 +18371,6 @@ const nodeCompressor = {
 const DEFAULT_PNPM_VERSION = "10";
 const DEFAULT_BUN_VERSION = "latest";
 const DEFAULT_UV_VERSION = "0.13.2";
-const DEFAULT_PHP_VERSION = "8.4";
 const COMPOSER_VERSION = "2.11.1";
 const NODE_FAMILY = [
 	"npm",
@@ -18208,24 +18379,8 @@ const NODE_FAMILY = [
 	"bun"
 ];
 const NODE_VERSION_FILES = [".node-version", ".nvmrc"];
-const PHP_VERSION = /^\d+\.\d+$/;
 async function findPhpVersion(fs, root) {
-	const text = await fs.read(repoJoin(root, "composer.json"));
-	if (text === null) return "8.4";
-	try {
-		const { data } = parseJsonFile(text);
-		if (!isJsonObject(data)) return "8.4";
-		const config = isJsonObject(data.config) ? data.config : null;
-		const platform = config && isJsonObject(config.platform) ? config.platform : null;
-		const requires = isJsonObject(data.require) ? data.require : null;
-		for (const value of [platform?.php, requires?.php]) {
-			if (typeof value !== "string") continue;
-			const lowest = [...value.matchAll(/(\d+)\.(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0];
-			const version = lowest ? `${lowest[0]}.${lowest[1]}` : "";
-			if (PHP_VERSION.test(version)) return version;
-		}
-	} catch {}
-	return "8.4";
+	return choosePhp(await fs.read(repoJoin(root, "composer.json"))).version;
 }
 async function hasEnginesNode(fs, file) {
 	const text = await fs.read(file);

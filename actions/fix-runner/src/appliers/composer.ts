@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { FixDispatchStep } from '@hinomi/shared'
 import type { Command } from '../exec.js'
 import { isJsonObject, parseJsonFile } from '../json-file.js'
+import { choosePhp } from '../php-version.js'
 import { PACKAGIST_API } from '../registry.js'
 import { repoJoin, type RepoFs } from '../repo-fs.js'
 import type { Applier, EditOutcome, ProjectContext } from './types.js'
@@ -172,16 +173,25 @@ export function composerUpdateCommand(steps: readonly FixDispatchStep[]): Comman
   }
 }
 
-function checkStep(step: FixDispatchStep): Promise<EditOutcome> {
+async function checkStep(ctx: ProjectContext, step: FixDispatchStep): Promise<EditOutcome> {
   const { apply } = step
   if (apply.type !== 'lockfile_update' || apply.tool !== 'composer') {
-    return Promise.resolve({
+    return {
       status: 'failed',
       reason: 'edit_failed',
       detail: `${apply.type} is not a composer update`,
-    })
+    }
   }
-  return Promise.resolve({ status: 'edited', files: [] })
+  // Refused before composer runs, so neither the update nor the full install starts.
+  const { problem } = choosePhp(await ctx.fs.read(repoJoin(ctx.root, 'composer.json')))
+  if (problem) {
+    return {
+      status: 'skipped',
+      reason: 'manual_specifier',
+      detail: `Not updated by Hinomi: ${problem}`.slice(0, 500),
+    }
+  }
+  return { status: 'edited', files: [] }
 }
 
 export const composerApplier: Applier = {
@@ -208,7 +218,7 @@ export const composerApplier: Applier = {
     return ctx.publishTimes.publishedAt(name.toLowerCase(), version, PACKAGIST_API)
   },
 
-  applyStep: (_ctx, step) => checkStep(step),
+  applyStep: checkStep,
 
   lockfileInstall(_ctx, { steps }) {
     return composerUpdateCommand(steps) ?? []

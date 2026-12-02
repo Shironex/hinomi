@@ -1,7 +1,10 @@
 import type { StepPackageManager } from './appliers/index.js'
 import { declaredIn } from './detect.js'
 import { isJsonObject, parseJsonFile } from './json-file.js'
+import { choosePhp } from './php-version.js'
 import { repoJoin, type RepoFs } from './repo-fs.js'
+
+export { DEFAULT_PHP_VERSION } from './php-version.js'
 
 // What the reusable workflow installs before the apply step: every package manager among the
 // dispatch's projects (a repo with a pnpm app and a Rust crate gets both), plus Node for the
@@ -14,9 +17,7 @@ export const DEFAULT_PNPM_VERSION = '10'
 export const DEFAULT_BUN_VERSION = 'latest'
 /** uv version the runner installs; pinned so a lock never depends on the day it runs. */
 export const DEFAULT_UV_VERSION = '0.13.2'
-/** PHP version for composer when composer.json names none. */
-export const DEFAULT_PHP_VERSION = '8.4'
-/** Composer version the runner installs (2.7 or later has --minimal-changes). */
+/** Composer version the runner installs (2.7 or later has --minimal-changes; needs PHP 7.2.5). */
 export const COMPOSER_VERSION = '2.11.1'
 
 const NODE_FAMILY: readonly StepPackageManager[] = ['npm', 'pnpm', 'yarn', 'bun']
@@ -48,33 +49,14 @@ export interface Toolchains {
   php: { version: string; composer: string } | null
 }
 
-const PHP_VERSION = /^\d+\.\d+$/
-
 /**
- * The PHP version composer should resolve with, from the project's composer.json:
- * `config.platform.php` (what the repo told composer to assume), else the lowest
- * `major.minor` its `require.php` names, else DEFAULT_PHP_VERSION.
+ * The PHP version composer should run on for the project (choosePhp): `config.platform.php`,
+ * else the lowest supported line `require.php` allows, else DEFAULT_PHP_VERSION. A project whose
+ * `require.php` allows no line still gets the default, and its steps are refused with the
+ * reason (the composer applier).
  */
 export async function findPhpVersion(fs: RepoFs, root: string): Promise<string> {
-  const text = await fs.read(repoJoin(root, 'composer.json'))
-  if (text === null) return DEFAULT_PHP_VERSION
-  try {
-    const { data } = parseJsonFile(text)
-    if (!isJsonObject(data)) return DEFAULT_PHP_VERSION
-    const config = isJsonObject(data.config) ? data.config : null
-    const platform = config && isJsonObject(config.platform) ? config.platform : null
-    const requires = isJsonObject(data.require) ? data.require : null
-    for (const value of [platform?.php, requires?.php]) {
-      if (typeof value !== 'string') continue
-      const versions = [...value.matchAll(/(\d+)\.(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])])
-      const lowest = versions.sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!)[0]
-      const version = lowest ? `${lowest[0]}.${lowest[1]}` : ''
-      if (PHP_VERSION.test(version)) return version
-    }
-  } catch {
-    // Unreadable composer.json: the default, and composer itself will say what is wrong.
-  }
-  return DEFAULT_PHP_VERSION
+  return choosePhp(await fs.read(repoJoin(root, 'composer.json'))).version
 }
 
 async function hasEnginesNode(fs: RepoFs, file: string): Promise<boolean> {

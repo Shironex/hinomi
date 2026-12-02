@@ -616,6 +616,37 @@ describe('composer', () => {
   )
 })
 
+describe('composer and a PHP range no supported PHP satisfies', () => {
+  it('refuses the step before composer runs', async () => {
+    const root = await fixtureRepo('composer-project', async (dir) => {
+      const fs = nodeRepoFs(dir)
+      const json = JSON.parse((await fs.read('composer.json')) ?? '{}') as {
+        require: Record<string, string>
+      }
+      json.require.php = '^5.6'
+      await fs.write('composer.json', JSON.stringify(json, null, 2))
+    })
+    const exec = fakeExec(
+      fakeTool(
+        root,
+        'Composer version 2.11.1',
+        (args) => args[0] === 'update',
+        (lock) => ({
+          'composer.lock': lock,
+        }),
+      ),
+    )
+    const { result } = await runApply(
+      inputs(dispatch([toolStep(1, 'composer', 'kestrel/uri', '1.2.0', '1.2.4')])),
+      deps(root, exec, mockPublishTimes({ 'kestrel/uri@1.2.4': OLD })),
+    )
+    expect(result.steps[0]).toMatchObject({ status: 'skipped', reason: 'manual_specifier' })
+    expect(result.steps[0]?.detail).toContain('requires PHP ^5.6')
+    expect(exec.calls.map((call) => call.command.args[0])).not.toContain('update')
+    expect(result.patch).toBeNull()
+  })
+})
+
 describe('composer full mode and a committed vendor symlink', () => {
   const isUpdate = (args: string[]) => args[0] === 'update'
 
