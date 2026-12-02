@@ -1,5 +1,5 @@
-import { readdirSync } from 'node:fs'
-import { posix } from 'node:path'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, posix, relative } from 'node:path'
 import { FixRunnerError } from '../errors.js'
 import { repoDirname, repoJoin, type RepoFs } from '../repo-fs.js'
 import { isTomlTable, tomlDocument, type TomlTable, type TomlValue } from '../toml.js'
@@ -177,7 +177,27 @@ function dynamicProblem(file: UvProjectFile, virtualAllowed: boolean): string | 
   return null
 }
 
-/** Directories of the repo matching one workspace glob, null for a pattern Hinomi will not expand. */
+/** Whether `dir` is a directory, following a symlink, which must stay inside the checkout. */
+function memberDirectory(fs: RepoFs, dir: string): boolean {
+  const full = fs.absolute(dir)
+  let real: string
+  try {
+    if (!statSync(full).isDirectory()) return false
+    real = realpathSync(full)
+  } catch {
+    return false
+  }
+  const rel = relative(realpathSync(fs.root), real)
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    refuse(`${dir} is a symlink that leaves the repo, and uv would follow it`)
+  }
+  return true
+}
+
+/**
+ * Directories of the repo matching one workspace glob, null for a pattern Hinomi will not
+ * expand. Symlinked folders count, as uv follows them; one that leaves the repo is refused.
+ */
 function expandMembers(fs: RepoFs, root: string, pattern: string): string[] | null {
   if (!/^[A-Za-z0-9._*/-]+$/.test(pattern) || pattern.includes('**')) return null
   let dirs = [root]
@@ -189,25 +209,38 @@ function expandMembers(fs: RepoFs, root: string, pattern: string): string[] | nu
     }
     const match = new RegExp(`^${segment.replace(/[.]/g, '\\.').replace(/\*/g, '[^/]*')}$`)
     dirs = dirs.flatMap((dir) => {
+      let names: string[]
       try {
-        return readdirSync(fs.absolute(dir), { withFileTypes: true })
-          .filter((item) => item.isDirectory() && match.test(item.name))
-          .map((item) => repoJoin(dir, item.name))
+        names = readdirSync(fs.absolute(dir))
       } catch {
         return []
       }
+      return names
+        .filter((name) => match.test(name))
+        .map((name) => repoJoin(dir, name))
+        .filter((member) => memberDirectory(fs, member))
     })
   }
   return dirs
 }
 
-/** Reads and parses one configuration file; null when it does not exist. */
+/**
+ * Reads and parses one configuration file; null when it does not exist. Any other failure (a
+ * symlink that leaves the repo, a folder in its place, no permission) is a refusal: uv may
+ * still read it.
+ */
 async function readFile(
   fs: RepoFs,
   path: string,
   role: UvProjectFile['role'],
 ): Promise<UvProjectFile | null> {
-  const text = await fs.read(path).catch(() => null)
+  let text: string | null
+  try {
+    text = await fs.read(path)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    refuse(`${path} could not be read (${reason.slice(0, 120)})`)
+  }
   if (text === null) return null
   let doc: TomlTable
   try {
@@ -234,10 +267,13 @@ function workspaceOf(file: UvProjectFile): TomlTable | null {
 
 async function walk(fs: RepoFs, root: string): Promise<UvProjectFile[]> {
   const files: UvProjectFile[] = []
-  /** Project files already checked (a config file above the project may still be one). */
-  const seen = new Set<string>()
+  /**
+   * How each project file was checked: `strict` when a missing [project] was refused (a member
+   * or path source), `members` when its workspace members were followed. A file comes back to
+   * the queue only for a stricter check (a config file above the project may still be one).
+   */
+  const checked = new Map<string, { strict: boolean; members: boolean }>()
   const add = (file: UvProjectFile) => {
-    if (file.role === 'project') seen.add(file.path)
     files.push(file)
     if (files.length > MAX_FILES) refuse(`more than ${MAX_FILES} configuration files`)
   }
@@ -270,7 +306,15 @@ async function walk(fs: RepoFs, root: string): Promise<UvProjectFile[]> {
 
   while (queue.length > 0) {
     const next = queue.shift()
-    if (!next || seen.has(next.path)) continue
+    if (!next) continue
+    const before = checked.get(next.path)
+    if (before && (before.strict || next.virtualAllowed) && (before.members || !next.members)) {
+      continue
+    }
+    checked.set(next.path, {
+      strict: (before?.strict ?? false) || !next.virtualAllowed,
+      members: (before?.members ?? false) || next.members,
+    })
     const file = await readFile(fs, next.path, 'project')
     if (!file) refuse(`${repoDirname(next.path)} has no pyproject.toml, so uv would build it`)
     const project = file

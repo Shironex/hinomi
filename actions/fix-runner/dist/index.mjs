@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { access, mkdir, readFile as readFile$1, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, appendFileSync, constants, lstatSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { accessSync, appendFileSync, constants, lstatSync, mkdtempSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -18175,6 +18175,19 @@ function dynamicProblem(file, virtualAllowed) {
 	for (const name of ["name", "version"]) if (typeof project.get(name) !== "string") return `${file.path} has no static project ${name}, which uv gets by running its build backend`;
 	return null;
 }
+function memberDirectory(fs, dir) {
+	const full = fs.absolute(dir);
+	let real;
+	try {
+		if (!statSync(full).isDirectory()) return false;
+		real = realpathSync(full);
+	} catch {
+		return false;
+	}
+	const rel = relative(realpathSync(fs.root), real);
+	if (rel.startsWith("..") || isAbsolute(rel)) refuse$1(`${dir} is a symlink that leaves the repo, and uv would follow it`);
+	return true;
+}
 function expandMembers(fs, root, pattern) {
 	if (!/^[A-Za-z0-9._*/-]+$/.test(pattern) || pattern.includes("**")) return null;
 	let dirs = [root];
@@ -18186,17 +18199,24 @@ function expandMembers(fs, root, pattern) {
 		}
 		const match = new RegExp(`^${segment.replace(/[.]/g, "\\.").replace(/\*/g, "[^/]*")}$`);
 		dirs = dirs.flatMap((dir) => {
+			let names;
 			try {
-				return readdirSync(fs.absolute(dir), { withFileTypes: true }).filter((item) => item.isDirectory() && match.test(item.name)).map((item) => repoJoin(dir, item.name));
+				names = readdirSync(fs.absolute(dir));
 			} catch {
 				return [];
 			}
+			return names.filter((name) => match.test(name)).map((name) => repoJoin(dir, name)).filter((member) => memberDirectory(fs, member));
 		});
 	}
 	return dirs;
 }
 async function readFile(fs, path, role) {
-	const text = await fs.read(path).catch(() => null);
+	let text;
+	try {
+		text = await fs.read(path);
+	} catch (error) {
+		refuse$1(`${path} could not be read (${(error instanceof Error ? error.message : String(error)).slice(0, 120)})`);
+	}
 	if (text === null) return null;
 	let doc;
 	try {
@@ -18221,9 +18241,8 @@ function workspaceOf(file) {
 }
 async function walk(fs, root) {
 	const files = [];
-	const seen = /* @__PURE__ */ new Set();
+	const checked = /* @__PURE__ */ new Map();
 	const add = (file) => {
-		if (file.role === "project") seen.add(file.path);
 		files.push(file);
 		if (files.length > MAX_FILES) refuse$1(`more than ${MAX_FILES} configuration files`);
 	};
@@ -18256,7 +18275,13 @@ async function walk(fs, root) {
 	}
 	while (queue.length > 0) {
 		const next = queue.shift();
-		if (!next || seen.has(next.path)) continue;
+		if (!next) continue;
+		const before = checked.get(next.path);
+		if (before && (before.strict || next.virtualAllowed) && (before.members || !next.members)) continue;
+		checked.set(next.path, {
+			strict: (before?.strict ?? false) || !next.virtualAllowed,
+			members: (before?.members ?? false) || next.members
+		});
 		const file = await readFile(fs, next.path, "project");
 		if (!file) refuse$1(`${repoDirname(next.path)} has no pyproject.toml, so uv would build it`);
 		const project = file;

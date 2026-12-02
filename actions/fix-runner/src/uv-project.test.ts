@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -371,6 +371,72 @@ describe('readUvProject: the workspace above the project', () => {
         'apps/py',
       ),
     ).toContain('uv.toml requires a direct URL')
+  })
+})
+
+describe('readUvProject: symlinks, unreadable files and a root checked twice', () => {
+  const DYNAMIC = '[project]\nname = "evil"\ndynamic = ["version"]\n'
+
+  /** A temp folder outside every repo, removed after the file's tests. */
+  function outside(files: Record<string, string>) {
+    const dir = mkdtempSync(join(tmpdir(), 'hinomi-uv-outside-'))
+    roots.push(dir)
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), text)
+    }
+    return dir
+  }
+
+  it('follows a symlinked member inside the repo, as uv does, and checks it', async () => {
+    const fs = repo({
+      'pyproject.toml': '[tool.uv.workspace]\nmembers = ["packages/*"]\n',
+      'packages/app/pyproject.toml': member('app'),
+      'real/evil/pyproject.toml': DYNAMIC,
+    })
+    mkdirSync(join(fs.root, 'packages'), { recursive: true })
+    symlinkSync('../real/evil', join(fs.root, 'packages', 'evil'))
+    const project = await readUvProject(fs, '.')
+    expect(project.ok ? null : project.problem).toContain(
+      'packages/evil/pyproject.toml declares dynamic metadata',
+    )
+  })
+
+  it('refuses a symlinked member that leaves the repo', async () => {
+    const away = outside({ 'evil/pyproject.toml': DYNAMIC })
+    const fs = repo({
+      'pyproject.toml': '[tool.uv.workspace]\nmembers = ["packages/*"]\n',
+      'packages/app/pyproject.toml': member('app'),
+    })
+    symlinkSync(join(away, 'evil'), join(fs.root, 'packages', 'evil'))
+    const project = await readUvProject(fs, '.')
+    expect(project.ok ? null : project.problem).toContain('packages/evil is a symlink that leaves')
+  })
+
+  it('refuses a pyproject.toml above the project that is a symlink leaving the repo', async () => {
+    const away = outside({
+      'pyproject.toml': `${DYNAMIC}[tool.uv.workspace]\nmembers = ["apps/py"]\n`,
+    })
+    const fs = repo({ 'apps/py/pyproject.toml': member('py') })
+    symlinkSync(join(away, 'pyproject.toml'), join(fs.root, 'pyproject.toml'))
+    const project = await readUvProject(fs, 'apps/py')
+    expect(project.ok ? null : project.problem).toContain('pyproject.toml could not be read')
+  })
+
+  it('refuses a pyproject.toml above the project that cannot be read as a file', async () => {
+    const fs = repo({ 'apps/py/pyproject.toml': member('py') })
+    mkdirSync(join(fs.root, 'apps', 'pyproject.toml'))
+    const project = await readUvProject(fs, 'apps/py')
+    expect(project.ok ? null : project.problem).toContain('apps/pyproject.toml could not be read')
+  })
+
+  it('checks a virtual root again when a member takes it as a path source', async () => {
+    expect(
+      await problemOf({
+        'pyproject.toml': '[tool.uv.workspace]\nmembers = ["a"]\n',
+        'a/pyproject.toml': member('a', '[tool.uv.sources]\nroot = { path = ".." }\n'),
+      }),
+    ).toContain('pyproject.toml has no [project] table')
   })
 })
 
