@@ -2,9 +2,9 @@ import { createRequire } from "node:module";
 import { access, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
@@ -14650,6 +14650,690 @@ var FixRunnerError = class extends Error {
 	name = "FixRunnerError";
 };
 
+// src/json-file.ts
+function isJsonObject(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function parseJsonFile(text) {
+	const data = JSON.parse(text.replace(/^\uFEFF/, ""));
+	if (!isJsonObject(data)) throw new Error("Expected a JSON object");
+	return {
+		data,
+		indent: /^[{[][\r\n]+([ \t]+)\S/.exec(text)?.[1] ?? "  ",
+		eol: text.includes("\r\n") ? "\r\n" : "\n",
+		finalNewline: /\n$/.test(text)
+	};
+}
+function stringifyJsonFile(file) {
+	const body = JSON.stringify(file.data, null, file.indent);
+	const text = file.eol === "\n" ? body : body.replace(/\n/g, file.eol);
+	return file.finalNewline ? text + file.eol : text;
+}
+function objectAt(parent, key) {
+	const current = parent[key];
+	if (isJsonObject(current)) return current;
+	const created = {};
+	parent[key] = created;
+	return created;
+}
+
+// src/php-version.ts
+const DEFAULT_PHP_VERSION = "8.4";
+const COMPOSER_MIN_PHP = "7.2";
+const PHP_LINES = [
+	"7.2",
+	"7.3",
+	"7.4",
+	"8.0",
+	"8.1",
+	"8.2",
+	"8.3",
+	"8.4",
+	"8.5"
+];
+const NEWEST_PATCH = 9999;
+const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+function parseVersion$1(text) {
+	const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.\d+)?$/.exec(text.replace(/@\w+$/, ""));
+	if (!match) return null;
+	const parts = match[3] !== void 0 ? 3 : match[2] !== void 0 ? 2 : 1;
+	return {
+		version: [
+			Number(match[1]),
+			Number(match[2] ?? 0),
+			Number(match[3] ?? 0)
+		],
+		parts
+	};
+}
+const range = (low, high) => (v) => compare(v, low) >= 0 && (high === null || compare(v, high) < 0);
+function atom(text) {
+	if (text === "*" || text === "") return () => true;
+	const wildcard = /^v?(\d+)(?:\.(\d+))?\.\*$/.exec(text);
+	if (wildcard) {
+		const major = Number(wildcard[1]);
+		if (wildcard[2] === void 0) return range([
+			major,
+			0,
+			0
+		], [
+			major + 1,
+			0,
+			0
+		]);
+		const minor = Number(wildcard[2]);
+		return range([
+			major,
+			minor,
+			0
+		], [
+			major,
+			minor + 1,
+			0
+		]);
+	}
+	const op = /^(>=|<=|>|<|!=|==|=|\^|~)?\s*(.+)$/.exec(text);
+	const parsed = op?.[2] ? parseVersion$1(op[2]) : null;
+	if (!op || !parsed) return null;
+	const { version: x, parts } = parsed;
+	switch (op[1]) {
+		case ">=": return (v) => compare(v, x) >= 0;
+		case ">": return (v) => compare(v, x) > 0;
+		case "<=": return (v) => compare(v, x) <= 0;
+		case "<": return (v) => compare(v, x) < 0;
+		case "!=": return (v) => compare(v, x) !== 0;
+		case "^":
+			if (x[0] > 0) return range(x, [
+				x[0] + 1,
+				0,
+				0
+			]);
+			if (x[1] > 0) return range(x, [
+				0,
+				x[1] + 1,
+				0
+			]);
+			return range(x, [
+				0,
+				0,
+				x[2] + 1
+			]);
+		case "~": return parts < 3 ? range(x, [
+			x[0] + 1,
+			0,
+			0
+		]) : range(x, [
+			x[0],
+			x[1] + 1,
+			0
+		]);
+		default: return (v) => compare(v, x) === 0;
+	}
+}
+function composerConstraint(text) {
+	const alternatives = text.split(/\s*\|\|?\s*/).map((alternative) => {
+		const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(alternative.trim());
+		if (hyphen?.[1] && hyphen[2]) {
+			const low = parseVersion$1(hyphen[1]);
+			const high = parseVersion$1(hyphen[2]);
+			if (!low || !high) return null;
+			const top = high.parts === 3 ? high.version : high.parts === 2 ? [
+				high.version[0],
+				high.version[1] + 1,
+				0
+			] : [
+				high.version[0] + 1,
+				0,
+				0
+			];
+			return (v) => compare(v, low.version) >= 0 && (high.parts === 3 ? compare(v, top) <= 0 : compare(v, top) < 0);
+		}
+		const atoms = alternative.trim().replace(/(>=|<=|>|<|!=|==|=|\^|~)\s+/g, "$1").split(/[\s,]+/).filter((part) => part !== "").map(atom);
+		if (atoms.some((test) => test === null)) return null;
+		return (v) => atoms.every((test) => test?.(v) ?? false);
+	});
+	if (alternatives.some((test) => test === null)) return null;
+	return (v) => alternatives.some((test) => test?.(v) ?? false);
+}
+const lineVersion = (line) => {
+	const [major = 0, minor = 0] = line.split(".").map(Number);
+	return [
+		major,
+		minor,
+		NEWEST_PATCH
+	];
+};
+function choosePhp(composerJson) {
+	const fallback = {
+		version: "8.4",
+		problem: null
+	};
+	if (composerJson === null) return fallback;
+	let data;
+	try {
+		data = parseJsonFile(composerJson).data;
+	} catch {
+		return fallback;
+	}
+	if (!isJsonObject(data)) return fallback;
+	const config = isJsonObject(data.config) ? data.config : null;
+	const platform = config && isJsonObject(config.platform) ? config.platform.php : void 0;
+	if (typeof platform === "string") {
+		const parsed = parseVersion$1(platform.trim());
+		if (parsed) {
+			const line = `${parsed.version[0]}.${parsed.version[1]}`;
+			return {
+				version: compare(lineVersion(line), lineVersion("7.2")) < 0 ? "7.2" : line,
+				problem: null
+			};
+		}
+	}
+	const require = isJsonObject(data.require) ? data.require.php : void 0;
+	if (typeof require !== "string" || !/\d/.test(require)) return fallback;
+	const test = composerConstraint(require.trim());
+	if (!test) return fallback;
+	const line = PHP_LINES.find((candidate) => test(lineVersion(candidate)));
+	if (line) return {
+		version: line,
+		problem: null
+	};
+	return {
+		version: "8.4",
+		problem: `composer.json requires PHP ${require.slice(0, 60)}, which the newest patch of no PHP line from ${PHP_LINES[0]} to ${PHP_LINES.at(-1) ?? ""} satisfies (composer needs PHP ${"7.2"}.5 or later)`
+	};
+}
+
+// src/registry.ts
+const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
+const TIMEOUT_MS = 2e4;
+function usableRegistry(url) {
+	try {
+		const parsed = new URL(url);
+		if (parsed.protocol === "https:") return true;
+		return parsed.protocol === "http:" && [
+			"127.0.0.1",
+			"localhost",
+			"[::1]"
+		].includes(parsed.hostname);
+	} catch {
+		return false;
+	}
+}
+function registryFor(packageName, npmrcs) {
+	const scope = packageName.startsWith("@") ? packageName.slice(0, packageName.indexOf("/")) : null;
+	for (const rc of npmrcs) {
+		const url = scope && rc.values.get(`${scope}:registry`) || rc.values.get("registry");
+		if (url && usableRegistry(url)) return url.endsWith("/") ? url : `${url}/`;
+	}
+	return DEFAULT_REGISTRY;
+}
+function npmPublishTimes(fetchImpl) {
+	const cache = /* @__PURE__ */ new Map();
+	const document = (packageName, registry) => {
+		const url = registry + packageName.replace("/", "%2f");
+		let pending = cache.get(url);
+		if (!pending) {
+			pending = (async () => {
+				try {
+					const response = await fetchImpl(url, {
+						headers: { accept: "application/json" },
+						signal: AbortSignal.timeout(TIMEOUT_MS)
+					});
+					if (!response.ok) return null;
+					const body = await response.json();
+					const time = typeof body === "object" && body !== null ? body.time : null;
+					return typeof time === "object" && time !== null ? time : null;
+				} catch {
+					return null;
+				}
+			})();
+			cache.set(url, pending);
+		}
+		return pending;
+	};
+	return { async publishedAt(packageName, version, registry) {
+		const value = (await document(packageName, registry))?.[version];
+		if (typeof value !== "string") return null;
+		const date = new Date(value);
+		return Number.isNaN(date.getTime()) ? null : date;
+	} };
+}
+const CRATES_IO_API = "https://crates.io/api/v1/crates/";
+const CRATES_IO_USER_AGENT = "hinomi-fix-runner (https://github.com/Shironex/hinomi)";
+function cratesPublishTimes(fetchImpl, options = {}) {
+	const intervalMs = options.intervalMs ?? 1e3;
+	const sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+	const now = options.now ?? nowMs;
+	const cache = /* @__PURE__ */ new Map();
+	let queue = Promise.resolve();
+	let last = Number.NEGATIVE_INFINITY;
+	const lookup = async (url) => {
+		const wait = last + intervalMs - now();
+		if (wait > 0) await sleep(wait);
+		last = now();
+		try {
+			const response = await fetchImpl(url, {
+				headers: {
+					accept: "application/json",
+					"user-agent": CRATES_IO_USER_AGENT
+				},
+				signal: AbortSignal.timeout(TIMEOUT_MS)
+			});
+			if (!response.ok) return null;
+			const value = (await response.json())?.version?.created_at;
+			if (typeof value !== "string") return null;
+			const date = new Date(value);
+			return Number.isNaN(date.getTime()) ? null : date;
+		} catch {
+			return null;
+		}
+	};
+	return { publishedAt(crateName, version) {
+		const url = `${CRATES_IO_API}${encodeURIComponent(crateName)}/${encodeURIComponent(version)}`;
+		let pending = cache.get(url);
+		if (!pending) {
+			pending = queue.then(() => lookup(url));
+			queue = pending;
+			cache.set(url, pending);
+		}
+		return pending;
+	} };
+}
+const GO_PROXY = "https://proxy.golang.org/";
+const PYPI_API = "https://pypi.org/pypi/";
+const PACKAGIST_API = "https://repo.packagist.org/p2/";
+const toDate = (value) => {
+	if (typeof value !== "string") return null;
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? null : date;
+};
+function jsonDocuments(fetchImpl) {
+	const cache = /* @__PURE__ */ new Map();
+	return (url) => {
+		let pending = cache.get(url);
+		if (!pending) {
+			pending = (async () => {
+				try {
+					const response = await fetchImpl(url, {
+						headers: { accept: "application/json" },
+						signal: AbortSignal.timeout(TIMEOUT_MS)
+					});
+					return response.ok ? await response.json() : null;
+				} catch {
+					return null;
+				}
+			})();
+			cache.set(url, pending);
+		}
+		return pending;
+	};
+}
+function goProxyEscape(text) {
+	return text.replace(/[A-Z]/g, (letter) => `!${letter.toLowerCase()}`);
+}
+function goPublishTimes(fetchImpl) {
+	const document = jsonDocuments(fetchImpl);
+	return { async publishedAt(modulePath, version) {
+		const url = `${GO_PROXY}${goProxyEscape(modulePath)}/@v/${goProxyEscape(`v${version}`)}.info`;
+		const body = await document(url);
+		return toDate(body?.Time);
+	} };
+}
+function pypiPublishTimes(fetchImpl) {
+	const document = jsonDocuments(fetchImpl);
+	return { async publishedAt(packageName, version) {
+		const url = `${PYPI_API}${encodeURIComponent(packageName)}/${encodeURIComponent(version)}/json`;
+		const body = await document(url);
+		if (!Array.isArray(body?.urls) || body.urls.length === 0) return null;
+		const times = body.urls.map((file) => toDate(file?.upload_time_iso_8601));
+		if (times.some((date) => date === null)) return null;
+		return new Date(Math.max(...times.map((date) => date?.getTime() ?? 0)));
+	} };
+}
+function packagistPublishTimes(fetchImpl) {
+	const document = jsonDocuments(fetchImpl);
+	return { async publishedAt(packageName, version) {
+		const [vendor, name] = packageName.split("/");
+		if (!vendor || !name) return null;
+		const url = `${PACKAGIST_API}${encodeURIComponent(vendor)}/${encodeURIComponent(name)}.json`;
+		const versions = (await document(url))?.packages?.[packageName];
+		if (!Array.isArray(versions)) return null;
+		const entry = versions.find((item) => {
+			const v = item.version;
+			return typeof v === "string" && v.replace(/^v(?=\d)/i, "") === version;
+		});
+		return toDate(entry?.time);
+	} };
+}
+function registryPublishTimes(fetchImpl) {
+	const npm = npmPublishTimes(fetchImpl);
+	const byRegistry = /* @__PURE__ */ new Map([
+		[CRATES_IO_API, cratesPublishTimes(fetchImpl)],
+		[GO_PROXY, goPublishTimes(fetchImpl)],
+		[PYPI_API, pypiPublishTimes(fetchImpl)],
+		[PACKAGIST_API, packagistPublishTimes(fetchImpl)]
+	]);
+	return { publishedAt(packageName, version, registry) {
+		return (byRegistry.get(registry) ?? npm).publishedAt(packageName, version, registry);
+	} };
+}
+
+// src/repo-fs.ts
+function repoJoin(...parts) {
+	const joined = parts.flatMap((part) => part.split("/")).filter((segment) => segment !== "" && segment !== ".").join("/");
+	return joined === "" ? "." : joined;
+}
+function repoDirname(path) {
+	const index = path.lastIndexOf("/");
+	return index === -1 ? "." : path.slice(0, index);
+}
+function nodeRepoFs(root) {
+	const base = resolve(root);
+	const absolute = (path) => {
+		if (!isSafeRepoPath(path)) throw new FixRunnerError(`Refusing path outside the repo: ${path}`);
+		const full = resolve(base, path);
+		const rel = relative(base, full);
+		if (rel.startsWith("..") || isAbsolute(rel)) throw new FixRunnerError(`Refusing path outside the repo: ${path}`);
+		return path === "." ? base : join(base, rel);
+	};
+	const contained = async (path) => {
+		const full = absolute(path);
+		let real;
+		try {
+			real = await realpath(full);
+		} catch {
+			return full;
+		}
+		const rel = relative(await realpath(base), real);
+		if (rel.startsWith("..") || isAbsolute(rel)) throw new FixRunnerError(`Refusing a symlink that leaves the repo: ${path}`);
+		return full;
+	};
+	return {
+		root: base,
+		absolute,
+		async exists(path) {
+			try {
+				await access(absolute(path));
+				return true;
+			} catch {
+				return false;
+			}
+		},
+		async read(path) {
+			try {
+				return await readFile(await contained(path), "utf8");
+			} catch (error) {
+				if (error.code === "ENOENT") return null;
+				throw error;
+			}
+		},
+		async write(path, text) {
+			await writeFile(await contained(path), text, "utf8");
+		},
+		async readBytes(path) {
+			try {
+				return await readFile(await contained(path));
+			} catch (error) {
+				if (error.code === "ENOENT") return null;
+				throw error;
+			}
+		},
+		async writeBytes(path, bytes) {
+			await writeFile(await contained(path), bytes);
+		}
+	};
+}
+
+// src/appliers/composer.ts
+const COMPOSER_SAFE_FLAGS = [
+	"--no-scripts",
+	"--no-plugins",
+	"--no-interaction",
+	"--no-progress",
+	"--ignore-platform-req=ext-*"
+];
+const COMPOSER_ENV = {
+	COMPOSER_NO_AUDIT: "1",
+	COMPOSER_VENDOR_DIR: "vendor",
+	COMPOSER_BIN_DIR: "vendor/bin"
+};
+let runnerDirs = null;
+function composerDirs() {
+	if (runnerDirs) return runnerDirs.dirs;
+	const base = mkdtempSync(join(tmpdir(), "hinomi-composer-"));
+	const dirs = {
+		COMPOSER_HOME: join(base, "home"),
+		COMPOSER_DATA_DIR: join(base, "data"),
+		COMPOSER_CACHE_DIR: join(base, "cache"),
+		COMPOSER_CACHE_FILES_DIR: join(base, "cache", "files"),
+		COMPOSER_CACHE_REPO_DIR: join(base, "cache", "repo"),
+		COMPOSER_CACHE_VCS_DIR: join(base, "cache", "vcs")
+	};
+	for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
+	runnerDirs = {
+		base,
+		dirs
+	};
+	return dirs;
+}
+function removeComposerDirs() {
+	if (!runnerDirs) return;
+	const { base } = runnerDirs;
+	runnerDirs = null;
+	rmSync(base, {
+		recursive: true,
+		force: true
+	});
+}
+const UNOVERRIDABLE_PATH_KEYS = ["archive-dir"];
+const BUMP_KEY = "bump-after-update";
+const DEFAULT_ROOT_VERSION = "dev-main";
+const ROOT_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+function rootVersionOf(composerJson) {
+	let data;
+	try {
+		data = composerJson === null ? null : parseJsonFile(composerJson).data;
+	} catch {
+		return DEFAULT_ROOT_VERSION;
+	}
+	if (!isJsonObject(data)) return DEFAULT_ROOT_VERSION;
+	if (typeof data.version === "string" && ROOT_VERSION.test(data.version.trim())) return data.version.trim();
+	const extra = isJsonObject(data.extra) ? data.extra : null;
+	const aliases = extra && isJsonObject(extra["branch-alias"]) ? extra["branch-alias"] : null;
+	return Object.keys(aliases ?? {}).find((key) => key.startsWith("dev-") && ROOT_VERSION.test(key)) ?? "dev-main";
+}
+function composerJsonOf(fs, root) {
+	try {
+		return readFileSync(fs.absolute(repoJoin(root, "composer.json")), "utf8");
+	} catch {
+		return null;
+	}
+}
+function composerEnv(rootVersion) {
+	return {
+		...COMPOSER_ENV,
+		...composerDirs(),
+		COMPOSER_ROOT_VERSION: rootVersion
+	};
+}
+function composerCommand(args, rootVersion = DEFAULT_ROOT_VERSION) {
+	return {
+		file: "composer",
+		args: [...args],
+		env: composerEnv(rootVersion)
+	};
+}
+function configProblem(data) {
+	const config = isJsonObject(data) && isJsonObject(data.config) ? data.config : null;
+	if (config === null) return null;
+	const key = UNOVERRIDABLE_PATH_KEYS.find((name) => Object.hasOwn(config, name));
+	if (key) return `composer.json sets config.${key}, a path Hinomi cannot override`;
+	if (Object.hasOwn(config, BUMP_KEY) && config[BUMP_KEY] !== false) return `composer.json sets config.${BUMP_KEY}, which would rewrite composer.json and make the lock not match it; Hinomi cannot turn it off`;
+	return null;
+}
+const VENDOR_DEPTH = 2;
+function vendorSymlink(fs, root) {
+	const isLink = (path) => {
+		try {
+			return lstatSync(fs.absolute(path)).isSymbolicLink();
+		} catch {
+			return false;
+		}
+	};
+	const vendor = repoJoin(root, COMPOSER_ENV.COMPOSER_VENDOR_DIR ?? "vendor");
+	const bin = repoJoin(root, COMPOSER_ENV.COMPOSER_BIN_DIR ?? "vendor/bin");
+	for (const path of [vendor, bin]) if (isLink(path)) return path;
+	let level = [vendor];
+	for (let depth = 0; depth < VENDOR_DEPTH; depth++) {
+		const next = [];
+		for (const dir of level) {
+			let names;
+			try {
+				names = readdirSync(fs.absolute(dir));
+			} catch {
+				continue;
+			}
+			for (const name of names) {
+				const path = repoJoin(dir, name);
+				if (isLink(path)) return path;
+				next.push(path);
+			}
+		}
+		level = next;
+	}
+	return null;
+}
+const PACKAGIST_NOTIFY = "https://packagist.org/downloads/";
+function composerLockPackages(text) {
+	const { data } = parseJsonFile(text);
+	if (!isJsonObject(data)) return [];
+	const out = [];
+	for (const key of ["packages", "packages-dev"]) {
+		const list = data[key];
+		if (!Array.isArray(list)) continue;
+		for (const pkg of list) {
+			if (!isJsonObject(pkg) || typeof pkg.name !== "string" || typeof pkg.version !== "string") continue;
+			out.push({
+				name: pkg.name.toLowerCase(),
+				version: pkg.version.trim().replace(/^v(?=\d)/i, ""),
+				fromPackagist: pkg["notification-url"] === PACKAGIST_NOTIFY
+			});
+		}
+	}
+	return out;
+}
+async function onlyPackagist(ctx) {
+	const text = await ctx.fs.read(repoJoin(ctx.root, "composer.json"));
+	if (text === null) return false;
+	try {
+		const { data } = parseJsonFile(text);
+		if (!isJsonObject(data)) return false;
+		const repositories = data.repositories;
+		if (repositories === void 0) return true;
+		if (Array.isArray(repositories)) return repositories.length === 0;
+		return isJsonObject(repositories) && Object.keys(repositories).length === 0;
+	} catch {
+		return false;
+	}
+}
+async function lockedPackages(ctx, name) {
+	const text = await ctx.fs.read(ctx.lockfile);
+	if (text === null) return [];
+	try {
+		const wanted = name.toLowerCase();
+		return composerLockPackages(text).filter((pkg) => pkg.name === wanted);
+	} catch {
+		return [];
+	}
+}
+function composerUpdateCommand(steps, rootVersion = DEFAULT_ROOT_VERSION) {
+	const targets = steps.flatMap(({ apply }) => apply.type === "lockfile_update" ? [`${apply.packageName}:${apply.to}`] : []);
+	if (targets.length === 0) return null;
+	return composerCommand([
+		"update",
+		...targets,
+		"--no-install",
+		"--minimal-changes",
+		"--no-audit",
+		...COMPOSER_SAFE_FLAGS
+	], rootVersion);
+}
+const READ_ONLY_REPOSITORY_TYPES = /* @__PURE__ */ new Set(["composer", "package"]);
+const PACKAGIST_KEYS = /* @__PURE__ */ new Set(["packagist", "packagist.org"]);
+function repositoryProblem(data) {
+	if (!isJsonObject(data) || data.repositories === void 0) return null;
+	const { repositories } = data;
+	const entries = Array.isArray(repositories) ? repositories.map((entry) => [null, entry]) : isJsonObject(repositories) ? Object.entries(repositories) : [[null, repositories]];
+	for (const [key, entry] of entries) {
+		if (key !== null && PACKAGIST_KEYS.has(key) && entry === false) continue;
+		if (isJsonObject(entry)) {
+			const keys = Object.keys(entry);
+			if (keys.length === 1 && PACKAGIST_KEYS.has(keys[0] ?? "") && entry[keys[0] ?? ""] === false) continue;
+			const type = typeof entry.type === "string" ? entry.type.toLowerCase() : null;
+			if (type !== null && READ_ONLY_REPOSITORY_TYPES.has(type)) continue;
+			return `composer.json declares a ${type ?? "untyped"} repository, which composer reads with a version control tool or from a folder the repo chooses`;
+		}
+		return "composer.json declares a repository Hinomi cannot read";
+	}
+	return null;
+}
+async function checkStep$1(ctx, step) {
+	const { apply } = step;
+	if (apply.type !== "lockfile_update" || apply.tool !== "composer") return {
+		status: "failed",
+		reason: "edit_failed",
+		detail: `${apply.type} is not a composer update`
+	};
+	const text = await ctx.fs.read(repoJoin(ctx.root, "composer.json"));
+	let data = null;
+	try {
+		data = text === null ? null : parseJsonFile(text).data;
+	} catch {}
+	const problem = repositoryProblem(data) ?? configProblem(data) ?? choosePhp(text).problem;
+	if (problem) return {
+		status: "skipped",
+		reason: "manual_specifier",
+		detail: `Not updated by Hinomi: ${problem}`.slice(0, 500)
+	};
+	return {
+		status: "edited",
+		files: []
+	};
+}
+const composerApplier = {
+	packageManager: "composer",
+	lockfiles: ["composer.lock"],
+	get versionCommand() {
+		return composerCommand([
+			"--version",
+			"--no-plugins",
+			"--no-interaction"
+		]);
+	},
+	versionLine: (lines) => lines.find((line) => line.startsWith("Composer version")),
+	async resolvedVersions(ctx, name) {
+		return [...new Set((await lockedPackages(ctx, name)).map((pkg) => pkg.version))];
+	},
+	releaseAgeGate: () => Promise.resolve(null),
+	async publishedAt(ctx, name, version) {
+		const locked = await lockedPackages(ctx, name);
+		if (locked.length === 0 || !locked.every((pkg) => pkg.fromPackagist)) return null;
+		if (!await onlyPackagist(ctx)) return null;
+		return ctx.publishTimes.publishedAt(name.toLowerCase(), version, PACKAGIST_API);
+	},
+	applyStep: checkStep$1,
+	untouchedByLockfileInstall: (ctx) => [repoJoin(ctx.root, "composer.json")],
+	lockfileInstall(ctx, { steps }) {
+		return composerUpdateCommand(steps, rootVersionOf(composerJsonOf(ctx.fs, ctx.root))) ?? [];
+	},
+	fullInstall(ctx) {
+		const link = vendorSymlink(ctx.fs, ctx.root);
+		if (link) return { refused: `${link} is a symlink, so composer install could write outside the repo` };
+		return composerCommand(["install", ...COMPOSER_SAFE_FLAGS], rootVersionOf(composerJsonOf(ctx.fs, ctx.root)));
+	},
+	checks: () => Promise.resolve([])
+};
+
 // src/exec.ts
 function formatCommand(command) {
 	return [command.file, ...command.args].map((part) => /^[A-Za-z0-9@%+=:,./_-]+$/.test(part) ? part : JSON.stringify(part)).join(" ");
@@ -14726,72 +15410,6 @@ function nodeExec(options) {
 			child.on("close", (code) => finish(timedOut ? null : code));
 		});
 	} };
-}
-
-// src/repo-fs.ts
-function repoJoin(...parts) {
-	const joined = parts.flatMap((part) => part.split("/")).filter((segment) => segment !== "" && segment !== ".").join("/");
-	return joined === "" ? "." : joined;
-}
-function repoDirname(path) {
-	const index = path.lastIndexOf("/");
-	return index === -1 ? "." : path.slice(0, index);
-}
-function nodeRepoFs(root) {
-	const base = resolve(root);
-	const absolute = (path) => {
-		if (!isSafeRepoPath(path)) throw new FixRunnerError(`Refusing path outside the repo: ${path}`);
-		const full = resolve(base, path);
-		const rel = relative(base, full);
-		if (rel.startsWith("..") || isAbsolute(rel)) throw new FixRunnerError(`Refusing path outside the repo: ${path}`);
-		return path === "." ? base : join(base, rel);
-	};
-	const contained = async (path) => {
-		const full = absolute(path);
-		let real;
-		try {
-			real = await realpath(full);
-		} catch {
-			return full;
-		}
-		const rel = relative(await realpath(base), real);
-		if (rel.startsWith("..") || isAbsolute(rel)) throw new FixRunnerError(`Refusing a symlink that leaves the repo: ${path}`);
-		return full;
-	};
-	return {
-		root: base,
-		absolute,
-		async exists(path) {
-			try {
-				await access(absolute(path));
-				return true;
-			} catch {
-				return false;
-			}
-		},
-		async read(path) {
-			try {
-				return await readFile(await contained(path), "utf8");
-			} catch (error) {
-				if (error.code === "ENOENT") return null;
-				throw error;
-			}
-		},
-		async write(path, text) {
-			await writeFile(await contained(path), text, "utf8");
-		},
-		async readBytes(path) {
-			try {
-				return await readFile(await contained(path));
-			} catch (error) {
-				if (error.code === "ENOENT") return null;
-				throw error;
-			}
-		},
-		async writeBytes(path, bytes) {
-			await writeFile(await contained(path), bytes);
-		}
-	};
 }
 
 // src/agents.ts
@@ -15355,36 +15973,9 @@ async function captureMajorsPatch(git, baseSha) {
 	};
 }
 
-// src/json-file.ts
-function isJsonObject(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function parseJsonFile(text) {
-	const data = JSON.parse(text.replace(/^\uFEFF/, ""));
-	if (!isJsonObject(data)) throw new Error("Expected a JSON object");
-	return {
-		data,
-		indent: /^[{[][\r\n]+([ \t]+)\S/.exec(text)?.[1] ?? "  ",
-		eol: text.includes("\r\n") ? "\r\n" : "\n",
-		finalNewline: /\n$/.test(text)
-	};
-}
-function stringifyJsonFile(file) {
-	const body = JSON.stringify(file.data, null, file.indent);
-	const text = file.eol === "\n" ? body : body.replace(/\n/g, file.eol);
-	return file.finalNewline ? text + file.eol : text;
-}
-function objectAt(parent, key) {
-	const current = parent[key];
-	if (isJsonObject(current)) return current;
-	const created = {};
-	parent[key] = created;
-	return created;
-}
-
 // src/semver.ts
 const EXACT = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-function parseVersion$1(text) {
+function parseVersion(text) {
 	const match = EXACT.exec(text.trim());
 	if (!match) return null;
 	return {
@@ -15403,8 +15994,8 @@ function compareIdentifiers(a, b) {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 function compareVersions(a, b) {
-	const left = parseVersion$1(a);
-	const right = parseVersion$1(b);
+	const left = parseVersion(a);
+	const right = parseVersion(b);
 	if (!left || !right) return left ? 1 : right ? -1 : 0;
 	const core = left.major - right.major || left.minor - right.minor || left.patch - right.patch;
 	if (core !== 0) return core;
@@ -15422,181 +16013,6 @@ function compareVersions(a, b) {
 }
 function atLeast(version, minimum) {
 	return compareVersions(version, minimum) >= 0;
-}
-
-// src/registry.ts
-const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
-const TIMEOUT_MS = 2e4;
-function usableRegistry(url) {
-	try {
-		const parsed = new URL(url);
-		if (parsed.protocol === "https:") return true;
-		return parsed.protocol === "http:" && [
-			"127.0.0.1",
-			"localhost",
-			"[::1]"
-		].includes(parsed.hostname);
-	} catch {
-		return false;
-	}
-}
-function registryFor(packageName, npmrcs) {
-	const scope = packageName.startsWith("@") ? packageName.slice(0, packageName.indexOf("/")) : null;
-	for (const rc of npmrcs) {
-		const url = scope && rc.values.get(`${scope}:registry`) || rc.values.get("registry");
-		if (url && usableRegistry(url)) return url.endsWith("/") ? url : `${url}/`;
-	}
-	return DEFAULT_REGISTRY;
-}
-function npmPublishTimes(fetchImpl) {
-	const cache = /* @__PURE__ */ new Map();
-	const document = (packageName, registry) => {
-		const url = registry + packageName.replace("/", "%2f");
-		let pending = cache.get(url);
-		if (!pending) {
-			pending = (async () => {
-				try {
-					const response = await fetchImpl(url, {
-						headers: { accept: "application/json" },
-						signal: AbortSignal.timeout(TIMEOUT_MS)
-					});
-					if (!response.ok) return null;
-					const body = await response.json();
-					const time = typeof body === "object" && body !== null ? body.time : null;
-					return typeof time === "object" && time !== null ? time : null;
-				} catch {
-					return null;
-				}
-			})();
-			cache.set(url, pending);
-		}
-		return pending;
-	};
-	return { async publishedAt(packageName, version, registry) {
-		const value = (await document(packageName, registry))?.[version];
-		if (typeof value !== "string") return null;
-		const date = new Date(value);
-		return Number.isNaN(date.getTime()) ? null : date;
-	} };
-}
-const CRATES_IO_API = "https://crates.io/api/v1/crates/";
-const CRATES_IO_USER_AGENT = "hinomi-fix-runner (https://github.com/Shironex/hinomi)";
-function cratesPublishTimes(fetchImpl, options = {}) {
-	const intervalMs = options.intervalMs ?? 1e3;
-	const sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
-	const now = options.now ?? nowMs;
-	const cache = /* @__PURE__ */ new Map();
-	let queue = Promise.resolve();
-	let last = Number.NEGATIVE_INFINITY;
-	const lookup = async (url) => {
-		const wait = last + intervalMs - now();
-		if (wait > 0) await sleep(wait);
-		last = now();
-		try {
-			const response = await fetchImpl(url, {
-				headers: {
-					accept: "application/json",
-					"user-agent": CRATES_IO_USER_AGENT
-				},
-				signal: AbortSignal.timeout(TIMEOUT_MS)
-			});
-			if (!response.ok) return null;
-			const value = (await response.json())?.version?.created_at;
-			if (typeof value !== "string") return null;
-			const date = new Date(value);
-			return Number.isNaN(date.getTime()) ? null : date;
-		} catch {
-			return null;
-		}
-	};
-	return { publishedAt(crateName, version) {
-		const url = `${CRATES_IO_API}${encodeURIComponent(crateName)}/${encodeURIComponent(version)}`;
-		let pending = cache.get(url);
-		if (!pending) {
-			pending = queue.then(() => lookup(url));
-			queue = pending;
-			cache.set(url, pending);
-		}
-		return pending;
-	} };
-}
-const GO_PROXY = "https://proxy.golang.org/";
-const PYPI_API = "https://pypi.org/pypi/";
-const PACKAGIST_API = "https://repo.packagist.org/p2/";
-const toDate = (value) => {
-	if (typeof value !== "string") return null;
-	const date = new Date(value);
-	return Number.isNaN(date.getTime()) ? null : date;
-};
-function jsonDocuments(fetchImpl) {
-	const cache = /* @__PURE__ */ new Map();
-	return (url) => {
-		let pending = cache.get(url);
-		if (!pending) {
-			pending = (async () => {
-				try {
-					const response = await fetchImpl(url, {
-						headers: { accept: "application/json" },
-						signal: AbortSignal.timeout(TIMEOUT_MS)
-					});
-					return response.ok ? await response.json() : null;
-				} catch {
-					return null;
-				}
-			})();
-			cache.set(url, pending);
-		}
-		return pending;
-	};
-}
-function goProxyEscape(text) {
-	return text.replace(/[A-Z]/g, (letter) => `!${letter.toLowerCase()}`);
-}
-function goPublishTimes(fetchImpl) {
-	const document = jsonDocuments(fetchImpl);
-	return { async publishedAt(modulePath, version) {
-		const url = `${GO_PROXY}${goProxyEscape(modulePath)}/@v/${goProxyEscape(`v${version}`)}.info`;
-		const body = await document(url);
-		return toDate(body?.Time);
-	} };
-}
-function pypiPublishTimes(fetchImpl) {
-	const document = jsonDocuments(fetchImpl);
-	return { async publishedAt(packageName, version) {
-		const url = `${PYPI_API}${encodeURIComponent(packageName)}/${encodeURIComponent(version)}/json`;
-		const body = await document(url);
-		if (!Array.isArray(body?.urls) || body.urls.length === 0) return null;
-		const times = body.urls.map((file) => toDate(file?.upload_time_iso_8601));
-		if (times.some((date) => date === null)) return null;
-		return new Date(Math.max(...times.map((date) => date?.getTime() ?? 0)));
-	} };
-}
-function packagistPublishTimes(fetchImpl) {
-	const document = jsonDocuments(fetchImpl);
-	return { async publishedAt(packageName, version) {
-		const [vendor, name] = packageName.split("/");
-		if (!vendor || !name) return null;
-		const url = `${PACKAGIST_API}${encodeURIComponent(vendor)}/${encodeURIComponent(name)}.json`;
-		const versions = (await document(url))?.packages?.[packageName];
-		if (!Array.isArray(versions)) return null;
-		const entry = versions.find((item) => {
-			const v = item.version;
-			return typeof v === "string" && v.replace(/^v(?=\d)/i, "") === version;
-		});
-		return toDate(entry?.time);
-	} };
-}
-function registryPublishTimes(fetchImpl) {
-	const npm = npmPublishTimes(fetchImpl);
-	const byRegistry = /* @__PURE__ */ new Map([
-		[CRATES_IO_API, cratesPublishTimes(fetchImpl)],
-		[GO_PROXY, goPublishTimes(fetchImpl)],
-		[PYPI_API, pypiPublishTimes(fetchImpl)],
-		[PACKAGIST_API, packagistPublishTimes(fetchImpl)]
-	]);
-	return { publishedAt(packageName, version, registry) {
-		return (byRegistry.get(registry) ?? npm).publishedAt(packageName, version, registry);
-	} };
 }
 
 // src/npmrc.ts
@@ -15790,7 +16206,7 @@ function bunLockVersions(text, packageName) {
 	for (const entry of Object.values(doc.packages)) {
 		if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
 		const split = splitAtVersion(entry[0]);
-		if (split?.name === packageName && parseVersion$1(split.version)) versions.add(split.version);
+		if (split?.name === packageName && parseVersion(split.version)) versions.add(split.version);
 	}
 	return [...versions];
 }
@@ -15798,7 +16214,7 @@ function bunListVersions(output, packageName) {
 	const versions = /* @__PURE__ */ new Set();
 	for (const line of output.split(/\r?\n/)) {
 		const split = splitAtVersion(line.replace(/^[\s│├└─]+/, "").trim());
-		if (split?.name === packageName && parseVersion$1(split.version)) versions.add(split.version);
+		if (split?.name === packageName && parseVersion(split.version)) versions.add(split.version);
 	}
 	return [...versions];
 }
@@ -16228,7 +16644,7 @@ function cargoLockVersions(text, crateName) {
 	return [...new Set(versions)];
 }
 function compatBucket(version) {
-	const parsed = parseVersion$1(version);
+	const parsed = parseVersion(version);
 	if (!parsed) return null;
 	if (parsed.major > 0) return String(parsed.major);
 	if (parsed.minor > 0) return `0.${parsed.minor}`;
@@ -16630,410 +17046,6 @@ const cargoApplier = {
 			}
 		}]);
 	}
-};
-
-// src/php-version.ts
-const DEFAULT_PHP_VERSION = "8.4";
-const COMPOSER_MIN_PHP = "7.2";
-const PHP_LINES = [
-	"7.2",
-	"7.3",
-	"7.4",
-	"8.0",
-	"8.1",
-	"8.2",
-	"8.3",
-	"8.4",
-	"8.5"
-];
-const NEWEST_PATCH = 9999;
-const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-function parseVersion(text) {
-	const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.\d+)?$/.exec(text.replace(/@\w+$/, ""));
-	if (!match) return null;
-	const parts = match[3] !== void 0 ? 3 : match[2] !== void 0 ? 2 : 1;
-	return {
-		version: [
-			Number(match[1]),
-			Number(match[2] ?? 0),
-			Number(match[3] ?? 0)
-		],
-		parts
-	};
-}
-const range = (low, high) => (v) => compare(v, low) >= 0 && (high === null || compare(v, high) < 0);
-function atom(text) {
-	if (text === "*" || text === "") return () => true;
-	const wildcard = /^v?(\d+)(?:\.(\d+))?\.\*$/.exec(text);
-	if (wildcard) {
-		const major = Number(wildcard[1]);
-		if (wildcard[2] === void 0) return range([
-			major,
-			0,
-			0
-		], [
-			major + 1,
-			0,
-			0
-		]);
-		const minor = Number(wildcard[2]);
-		return range([
-			major,
-			minor,
-			0
-		], [
-			major,
-			minor + 1,
-			0
-		]);
-	}
-	const op = /^(>=|<=|>|<|!=|==|=|\^|~)?\s*(.+)$/.exec(text);
-	const parsed = op?.[2] ? parseVersion(op[2]) : null;
-	if (!op || !parsed) return null;
-	const { version: x, parts } = parsed;
-	switch (op[1]) {
-		case ">=": return (v) => compare(v, x) >= 0;
-		case ">": return (v) => compare(v, x) > 0;
-		case "<=": return (v) => compare(v, x) <= 0;
-		case "<": return (v) => compare(v, x) < 0;
-		case "!=": return (v) => compare(v, x) !== 0;
-		case "^":
-			if (x[0] > 0) return range(x, [
-				x[0] + 1,
-				0,
-				0
-			]);
-			if (x[1] > 0) return range(x, [
-				0,
-				x[1] + 1,
-				0
-			]);
-			return range(x, [
-				0,
-				0,
-				x[2] + 1
-			]);
-		case "~": return parts < 3 ? range(x, [
-			x[0] + 1,
-			0,
-			0
-		]) : range(x, [
-			x[0],
-			x[1] + 1,
-			0
-		]);
-		default: return (v) => compare(v, x) === 0;
-	}
-}
-function composerConstraint(text) {
-	const alternatives = text.split(/\s*\|\|?\s*/).map((alternative) => {
-		const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(alternative.trim());
-		if (hyphen?.[1] && hyphen[2]) {
-			const low = parseVersion(hyphen[1]);
-			const high = parseVersion(hyphen[2]);
-			if (!low || !high) return null;
-			const top = high.parts === 3 ? high.version : high.parts === 2 ? [
-				high.version[0],
-				high.version[1] + 1,
-				0
-			] : [
-				high.version[0] + 1,
-				0,
-				0
-			];
-			return (v) => compare(v, low.version) >= 0 && (high.parts === 3 ? compare(v, top) <= 0 : compare(v, top) < 0);
-		}
-		const atoms = alternative.trim().replace(/(>=|<=|>|<|!=|==|=|\^|~)\s+/g, "$1").split(/[\s,]+/).filter((part) => part !== "").map(atom);
-		if (atoms.some((test) => test === null)) return null;
-		return (v) => atoms.every((test) => test?.(v) ?? false);
-	});
-	if (alternatives.some((test) => test === null)) return null;
-	return (v) => alternatives.some((test) => test?.(v) ?? false);
-}
-const lineVersion = (line) => {
-	const [major = 0, minor = 0] = line.split(".").map(Number);
-	return [
-		major,
-		minor,
-		NEWEST_PATCH
-	];
-};
-function choosePhp(composerJson) {
-	const fallback = {
-		version: "8.4",
-		problem: null
-	};
-	if (composerJson === null) return fallback;
-	let data;
-	try {
-		data = parseJsonFile(composerJson).data;
-	} catch {
-		return fallback;
-	}
-	if (!isJsonObject(data)) return fallback;
-	const config = isJsonObject(data.config) ? data.config : null;
-	const platform = config && isJsonObject(config.platform) ? config.platform.php : void 0;
-	if (typeof platform === "string") {
-		const parsed = parseVersion(platform.trim());
-		if (parsed) {
-			const line = `${parsed.version[0]}.${parsed.version[1]}`;
-			return {
-				version: compare(lineVersion(line), lineVersion("7.2")) < 0 ? "7.2" : line,
-				problem: null
-			};
-		}
-	}
-	const require = isJsonObject(data.require) ? data.require.php : void 0;
-	if (typeof require !== "string" || !/\d/.test(require)) return fallback;
-	const test = composerConstraint(require.trim());
-	if (!test) return fallback;
-	const line = PHP_LINES.find((candidate) => test(lineVersion(candidate)));
-	if (line) return {
-		version: line,
-		problem: null
-	};
-	return {
-		version: "8.4",
-		problem: `composer.json requires PHP ${require.slice(0, 60)}, which the newest patch of no PHP line from ${PHP_LINES[0]} to ${PHP_LINES.at(-1) ?? ""} satisfies (composer needs PHP ${"7.2"}.5 or later)`
-	};
-}
-
-// src/appliers/composer.ts
-const COMPOSER_SAFE_FLAGS = [
-	"--no-scripts",
-	"--no-plugins",
-	"--no-interaction",
-	"--no-progress",
-	"--ignore-platform-req=ext-*"
-];
-const COMPOSER_ENV = {
-	COMPOSER_NO_AUDIT: "1",
-	COMPOSER_VENDOR_DIR: "vendor",
-	COMPOSER_BIN_DIR: "vendor/bin"
-};
-let runnerDirs = null;
-function composerDirs() {
-	if (runnerDirs) return runnerDirs;
-	const base = mkdtempSync(join(tmpdir(), "hinomi-composer-"));
-	const dirs = {
-		COMPOSER_HOME: join(base, "home"),
-		COMPOSER_DATA_DIR: join(base, "data"),
-		COMPOSER_CACHE_DIR: join(base, "cache"),
-		COMPOSER_CACHE_FILES_DIR: join(base, "cache", "files"),
-		COMPOSER_CACHE_REPO_DIR: join(base, "cache", "repo"),
-		COMPOSER_CACHE_VCS_DIR: join(base, "cache", "vcs")
-	};
-	for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-	runnerDirs = dirs;
-	return dirs;
-}
-const UNOVERRIDABLE_PATH_KEYS = ["archive-dir"];
-const BUMP_KEY = "bump-after-update";
-const DEFAULT_ROOT_VERSION = "dev-main";
-const ROOT_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
-function rootVersionOf(composerJson) {
-	let data;
-	try {
-		data = composerJson === null ? null : parseJsonFile(composerJson).data;
-	} catch {
-		return DEFAULT_ROOT_VERSION;
-	}
-	if (!isJsonObject(data)) return DEFAULT_ROOT_VERSION;
-	if (typeof data.version === "string" && ROOT_VERSION.test(data.version.trim())) return data.version.trim();
-	const extra = isJsonObject(data.extra) ? data.extra : null;
-	const aliases = extra && isJsonObject(extra["branch-alias"]) ? extra["branch-alias"] : null;
-	return Object.keys(aliases ?? {}).find((key) => key.startsWith("dev-") && ROOT_VERSION.test(key)) ?? "dev-main";
-}
-function composerJsonOf(fs, root) {
-	try {
-		return readFileSync(fs.absolute(repoJoin(root, "composer.json")), "utf8");
-	} catch {
-		return null;
-	}
-}
-function composerEnv(rootVersion) {
-	return {
-		...COMPOSER_ENV,
-		...composerDirs(),
-		COMPOSER_ROOT_VERSION: rootVersion
-	};
-}
-function composerCommand(args, rootVersion = DEFAULT_ROOT_VERSION) {
-	return {
-		file: "composer",
-		args: [...args],
-		env: composerEnv(rootVersion)
-	};
-}
-function configProblem(data) {
-	const config = isJsonObject(data) && isJsonObject(data.config) ? data.config : null;
-	if (config === null) return null;
-	const key = UNOVERRIDABLE_PATH_KEYS.find((name) => Object.hasOwn(config, name));
-	if (key) return `composer.json sets config.${key}, a path Hinomi cannot override`;
-	if (Object.hasOwn(config, BUMP_KEY) && config[BUMP_KEY] !== false) return `composer.json sets config.${BUMP_KEY}, which would rewrite composer.json and make the lock not match it; Hinomi cannot turn it off`;
-	return null;
-}
-const VENDOR_DEPTH = 2;
-function vendorSymlink(fs, root) {
-	const isLink = (path) => {
-		try {
-			return lstatSync(fs.absolute(path)).isSymbolicLink();
-		} catch {
-			return false;
-		}
-	};
-	const vendor = repoJoin(root, COMPOSER_ENV.COMPOSER_VENDOR_DIR ?? "vendor");
-	const bin = repoJoin(root, COMPOSER_ENV.COMPOSER_BIN_DIR ?? "vendor/bin");
-	for (const path of [vendor, bin]) if (isLink(path)) return path;
-	let level = [vendor];
-	for (let depth = 0; depth < VENDOR_DEPTH; depth++) {
-		const next = [];
-		for (const dir of level) {
-			let names;
-			try {
-				names = readdirSync(fs.absolute(dir));
-			} catch {
-				continue;
-			}
-			for (const name of names) {
-				const path = repoJoin(dir, name);
-				if (isLink(path)) return path;
-				next.push(path);
-			}
-		}
-		level = next;
-	}
-	return null;
-}
-const PACKAGIST_NOTIFY = "https://packagist.org/downloads/";
-function composerLockPackages(text) {
-	const { data } = parseJsonFile(text);
-	if (!isJsonObject(data)) return [];
-	const out = [];
-	for (const key of ["packages", "packages-dev"]) {
-		const list = data[key];
-		if (!Array.isArray(list)) continue;
-		for (const pkg of list) {
-			if (!isJsonObject(pkg) || typeof pkg.name !== "string" || typeof pkg.version !== "string") continue;
-			out.push({
-				name: pkg.name.toLowerCase(),
-				version: pkg.version.trim().replace(/^v(?=\d)/i, ""),
-				fromPackagist: pkg["notification-url"] === PACKAGIST_NOTIFY
-			});
-		}
-	}
-	return out;
-}
-async function onlyPackagist(ctx) {
-	const text = await ctx.fs.read(repoJoin(ctx.root, "composer.json"));
-	if (text === null) return false;
-	try {
-		const { data } = parseJsonFile(text);
-		if (!isJsonObject(data)) return false;
-		const repositories = data.repositories;
-		if (repositories === void 0) return true;
-		if (Array.isArray(repositories)) return repositories.length === 0;
-		return isJsonObject(repositories) && Object.keys(repositories).length === 0;
-	} catch {
-		return false;
-	}
-}
-async function lockedPackages(ctx, name) {
-	const text = await ctx.fs.read(ctx.lockfile);
-	if (text === null) return [];
-	try {
-		const wanted = name.toLowerCase();
-		return composerLockPackages(text).filter((pkg) => pkg.name === wanted);
-	} catch {
-		return [];
-	}
-}
-function composerUpdateCommand(steps, rootVersion = DEFAULT_ROOT_VERSION) {
-	const targets = steps.flatMap(({ apply }) => apply.type === "lockfile_update" ? [`${apply.packageName}:${apply.to}`] : []);
-	if (targets.length === 0) return null;
-	return composerCommand([
-		"update",
-		...targets,
-		"--no-install",
-		"--minimal-changes",
-		"--no-audit",
-		...COMPOSER_SAFE_FLAGS
-	], rootVersion);
-}
-const READ_ONLY_REPOSITORY_TYPES = /* @__PURE__ */ new Set(["composer", "package"]);
-const PACKAGIST_KEYS = /* @__PURE__ */ new Set(["packagist", "packagist.org"]);
-function repositoryProblem(data) {
-	if (!isJsonObject(data) || data.repositories === void 0) return null;
-	const { repositories } = data;
-	const entries = Array.isArray(repositories) ? repositories.map((entry) => [null, entry]) : isJsonObject(repositories) ? Object.entries(repositories) : [[null, repositories]];
-	for (const [key, entry] of entries) {
-		if (key !== null && PACKAGIST_KEYS.has(key) && entry === false) continue;
-		if (isJsonObject(entry)) {
-			const keys = Object.keys(entry);
-			if (keys.length === 1 && PACKAGIST_KEYS.has(keys[0] ?? "") && entry[keys[0] ?? ""] === false) continue;
-			const type = typeof entry.type === "string" ? entry.type.toLowerCase() : null;
-			if (type !== null && READ_ONLY_REPOSITORY_TYPES.has(type)) continue;
-			return `composer.json declares a ${type ?? "untyped"} repository, which composer reads with a version control tool or from a folder the repo chooses`;
-		}
-		return "composer.json declares a repository Hinomi cannot read";
-	}
-	return null;
-}
-async function checkStep$1(ctx, step) {
-	const { apply } = step;
-	if (apply.type !== "lockfile_update" || apply.tool !== "composer") return {
-		status: "failed",
-		reason: "edit_failed",
-		detail: `${apply.type} is not a composer update`
-	};
-	const text = await ctx.fs.read(repoJoin(ctx.root, "composer.json"));
-	let data = null;
-	try {
-		data = text === null ? null : parseJsonFile(text).data;
-	} catch {}
-	const problem = repositoryProblem(data) ?? configProblem(data) ?? choosePhp(text).problem;
-	if (problem) return {
-		status: "skipped",
-		reason: "manual_specifier",
-		detail: `Not updated by Hinomi: ${problem}`.slice(0, 500)
-	};
-	return {
-		status: "edited",
-		files: []
-	};
-}
-const composerApplier = {
-	packageManager: "composer",
-	lockfiles: ["composer.lock"],
-	get versionCommand() {
-		return composerCommand([
-			"--version",
-			"--no-plugins",
-			"--no-interaction"
-		]);
-	},
-	versionLine: (lines) => lines.find((line) => line.startsWith("Composer version")),
-	async resolvedVersions(ctx, name) {
-		return [...new Set((await lockedPackages(ctx, name)).map((pkg) => pkg.version))];
-	},
-	releaseAgeGate: () => Promise.resolve(null),
-	async publishedAt(ctx, name, version) {
-		const locked = await lockedPackages(ctx, name);
-		if (locked.length === 0 || !locked.every((pkg) => pkg.fromPackagist)) return null;
-		if (!await onlyPackagist(ctx)) return null;
-		return ctx.publishTimes.publishedAt(name.toLowerCase(), version, PACKAGIST_API);
-	},
-	applyStep: checkStep$1,
-	untouchedByLockfileInstall: (ctx) => [repoJoin(ctx.root, "composer.json")],
-	lockfileInstall(ctx, { steps }) {
-		return composerUpdateCommand(steps, rootVersionOf(composerJsonOf(ctx.fs, ctx.root))) ?? [];
-	},
-	fullInstall(ctx) {
-		const link = vendorSymlink(ctx.fs, ctx.root);
-		if (link) return { refused: `${link} is a symlink, so composer install could write outside the repo` };
-		return composerCommand(["install", ...COMPOSER_SAFE_FLAGS], rootVersionOf(composerJsonOf(ctx.fs, ctx.root)));
-	},
-	checks: () => Promise.resolve([])
 };
 
 // src/appliers/go.ts
@@ -17454,7 +17466,7 @@ function parsePnpmPackageKey(key) {
 	const at = base.lastIndexOf("@");
 	if (at <= 0) return null;
 	const version = base.slice(at + 1);
-	return parseVersion$1(version) ? {
+	return parseVersion(version) ? {
 		name: base.slice(0, at),
 		version
 	} : null;
@@ -17565,7 +17577,7 @@ const pnpmApplier = {
 				exclude
 			};
 		}
-		const major = ctx.version ? parseVersion$1(ctx.version)?.major : void 0;
+		const major = ctx.version ? parseVersion(ctx.version)?.major : void 0;
 		if (major !== void 0 && major >= 11) return {
 			minutes: MINUTES_PER_DAY,
 			source: "pnpm default",
@@ -17694,7 +17706,7 @@ async function detectProject(fs, root, expected = null) {
 const BERRY_DEFAULT_GATE_SINCE = "4.15.0";
 const BERRY_DEFAULT_GATE_MINUTES = 1440;
 function lineOfVersion(version) {
-	const major = version ? parseVersion$1(version)?.major : void 0;
+	const major = version ? parseVersion(version)?.major : void 0;
 	if (major === void 0) return null;
 	return major >= 2 ? "berry" : "classic";
 }
@@ -17739,7 +17751,7 @@ function classicVersions(text, packageName) {
 			continue;
 		}
 		const version = matches ? /^ {2}version "?([^"\s]+)"?$/.exec(line)?.[1] : void 0;
-		if (version && parseVersion$1(version)) versions.add(version);
+		if (version && parseVersion(version)) versions.add(version);
 	}
 	return [...versions];
 }
@@ -17753,7 +17765,7 @@ function berryVersions(text, packageName) {
 		if (!split || split.name !== packageName) continue;
 		if (!(split.rest.startsWith("npm:") || split.rest.startsWith("patch:"))) continue;
 		const version = typeof entry.version === "string" ? entry.version : "";
-		if (parseVersion$1(version)) versions.add(version);
+		if (parseVersion(version)) versions.add(version);
 	}
 	return [...versions];
 }
@@ -19146,6 +19158,8 @@ async function main(io) {
 		outputs.rejected = String(known);
 		flush();
 		return 1;
+	} finally {
+		removeComposerDirs();
 	}
 }
 
