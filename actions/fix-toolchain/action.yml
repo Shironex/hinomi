@@ -165,9 +165,15 @@ runs:
 
     # The empty github-token above is not enough: setup-php 2.40.0 still writes the job token
     # into the global auth.json (seen in CI), so it is removed before anything else runs.
+    # Both composer steps run outside the checkout with COMPOSER_ROOT_VERSION set: without it
+    # composer guesses the root version of a composer.json in its folder by running git, hg,
+    # fossil and svn there.
     - name: Remove the GitHub token from composer
       if: inputs.setup_php == 'true'
       shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        COMPOSER_ROOT_VERSION: dev-main
       run: |
         composer config --global --unset github-oauth.github.com --no-plugins --no-interaction || true
         if [ -n "${COMPOSER_AUTH:-}" ]; then echo "COMPOSER_AUTH=" >> "$GITHUB_ENV"; fi
@@ -175,6 +181,9 @@ runs:
     - name: Check composer holds no GitHub token
       if: inputs.setup_php == 'true'
       shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        COMPOSER_ROOT_VERSION: dev-main
       run: |
         home=$(composer config --global home --no-plugins --no-interaction 2>/dev/null || true)
         for file in "$home/auth.json" "$HOME/.composer/auth.json" "$HOME/.config/composer/auth.json"; do
