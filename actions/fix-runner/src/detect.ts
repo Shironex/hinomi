@@ -18,7 +18,6 @@ export const KNOWN_LOCKFILES: ReadonlyArray<readonly [string, StepPackageManager
   ['Cargo.lock', 'cargo'],
   // Hinomi reads go.mod as Go's lockfile; go.sum sits beside it.
   ['go.mod', 'go'],
-  ['uv.lock', 'uv'],
   ['requirements.txt', 'pip'],
   ['composer.lock', 'composer'],
 ]
@@ -35,7 +34,6 @@ const FAMILIES: Record<StepPackageManager, string> = {
   bun: 'node',
   cargo: 'cargo',
   go: 'go',
-  uv: 'python',
   pip: 'python',
   composer: 'composer',
 }

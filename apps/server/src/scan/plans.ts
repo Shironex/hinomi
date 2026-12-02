@@ -329,7 +329,7 @@ function applyOf(group: Group, from: string[], to: string, level: BumpLevel): Fi
     return { type: 'lockfile_update', tool: 'cargo', packageName, from, to }
   }
   if (isLockfileUpdateTool(manager)) {
-    // go get, uv lock, a requirements.txt pin and composer update move the lockfile entry
+    // go get, a requirements.txt pin and composer update move the lockfile entry
     // whether the package is direct or transitive; a manifest range that excludes `to` makes
     // the tool fail, and the runner reports that step as install_failed.
     return { type: 'lockfile_update', tool: manager, packageName, from, to }

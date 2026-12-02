@@ -548,7 +548,7 @@ describe('buildFixPlan with the lockfile update ecosystems', () => {
     expect(stdlib.note).toContain('raise the go or toolchain line')
   })
 
-  it('updates uv.lock and matches GitHub spellings of PyPI names', () => {
+  it('leaves uv.lock to a person, with the reason, and matches GitHub spellings of PyPI names', () => {
     const repo = repos.repos.upsert({ owner: 'kestrel-co', name: 'api-py' })
     addFinding(repo, {
       pkg: 'Plover_Sig',
@@ -558,14 +558,17 @@ describe('buildFixPlan with the lockfile update ecosystems', () => {
       ecosystem: 'pip',
     })
     const plan = planFor(repo, lockfilesOf({ 'uv.lock': UV_LOCK }))
-    expect(stepOf(plan, 'Plover_Sig')).toMatchObject({
+    const step = stepOf(plan, 'Plover_Sig')
+    expect(step).toMatchObject({
       packageManager: 'uv',
       lockfile: 'uv.lock',
       relationship: 'transitive',
       via: ['heron-web'],
-      risk: 'safe',
-      apply: { type: 'lockfile_update', tool: 'uv', packageName: 'Plover_Sig', to: '1.0.4' },
+      risk: 'risky',
+      riskReasons: ['unsupported_package_manager'],
+      apply: { type: 'manual' },
     })
+    expect(step.note).toContain('uv.lock fixes are not supported yet')
   })
 
   it('updates a requirements.txt pin and a composer.lock package', () => {

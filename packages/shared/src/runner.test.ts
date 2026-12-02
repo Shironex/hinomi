@@ -372,7 +372,7 @@ describe('toFixDispatch', () => {
     expect(dispatch.steps.some((s) => s.packageName === 'heron-ui')).toBe(false)
   })
 
-  it('sends Go steps, and keeps poetry and bundler steps out of the agent and the majors job', () => {
+  it('sends Go steps, and keeps uv, poetry and bundler steps out of the agent and the majors job', () => {
     const goStep = step({
       id: 'lockfile_update:Go:example.dev/heron/codec:1.4.3:go.mod',
       order: 5,
@@ -392,7 +392,7 @@ describe('toFixDispatch', () => {
         to: '1.4.3',
       },
     })
-    const unsupported = (manager: 'poetry' | 'bundler', order: number, lockfile: string) =>
+    const unsupported = (manager: 'uv' | 'poetry' | 'bundler', order: number, lockfile: string) =>
       step({
         id: `manual:x:heron-web:3.0.0:${lockfile}`,
         order,
@@ -410,6 +410,7 @@ describe('toFixDispatch', () => {
       goStep,
       unsupported('poetry', 6, 'poetry.lock'),
       unsupported('bundler', 7, 'Gemfile.lock'),
+      unsupported('uv', 8, 'uv.lock'),
     ])
     const base = { runId: 'run-0001', baseBranch: 'main', visibility: 'public' as const, now: NOW }
     const fix = toFixDispatch(mixed, { ...base, agent: true, newerPackageManagers: true })
@@ -427,7 +428,7 @@ describe('toFixDispatch', () => {
     expect(mixed.steps.filter(isMajorStep).map((s) => s.packageManager)).toEqual(['pnpm'])
   })
 
-  it('leaves go, uv, pip and composer out of risky too, in the shape the base runner accepts', () => {
+  it('leaves go, pip and composer out of risky too, in the shape the base runner accepts', () => {
     const goMajor = step({
       id: 'lockfile_update:Go:example.dev/heron/codec:2.0.0:go.mod',
       order: 5,
@@ -452,7 +453,7 @@ describe('toFixDispatch', () => {
     })
     const mixed = plan([...harborSteps, goMajor])
     const base = { runId: 'run-0001', baseBranch: 'main', visibility: 'public' as const, now: NOW }
-    // What the runner at the base commit (before go, uv, pip, composer) validates against.
+    // What the runner at the base commit (before go, pip, composer) validates against.
     const BASE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'unknown']
     const acceptedByBase = (dispatch: FixDispatchV1) =>
       dispatch.risky.every((entry) => BASE_MANAGERS.includes(entry.packageManager)) &&
@@ -568,7 +569,7 @@ describe('dispatch step validation', () => {
   it.each([
     ['go', 'example.dev/heron/codec', 'go.mod'],
     ['go', 'github.com/Kestrel/codec', 'svc/go.mod'],
-    ['uv', 'Plover_Sig', 'uv.lock'],
+    ['pip', 'Plover_Sig', 'requirements.txt'],
     ['pip', 'zope.interface', 'requirements.txt'],
     ['composer', 'kestrel/uri', 'web/composer.lock'],
   ] as const)('accepts a %s lockfile update for %s', (manager, name, lockfile) => {
@@ -580,12 +581,12 @@ describe('dispatch step validation', () => {
   it.each([
     ['a Go path with a dot dot element', lockfileStep('go', 'example.dev/../x', 'go.mod')],
     ['a Go path that starts with a dash', lockfileStep('go', '-modfile=x', 'go.mod')],
-    ['a PyPI name with an option', lockfileStep('uv', '--index-url=x', 'uv.lock')],
+    ['a PyPI name with an option', lockfileStep('pip', '--index-url=x', 'requirements.txt')],
     ['a composer name without a vendor', lockfileStep('composer', 'uri', 'composer.lock')],
     ['a composer name in capitals', lockfileStep('composer', 'Kestrel/Uri', 'composer.lock')],
     [
       'a lockfile update with another tool',
-      { ...lockfileStep('go', 'example.dev/a', 'go.mod'), packageManager: 'uv' },
+      { ...lockfileStep('go', 'example.dev/a', 'go.mod'), packageManager: 'pip' },
     ],
     [
       'a manifest bump for a lockfile only manager',
@@ -596,13 +597,14 @@ describe('dispatch step validation', () => {
         apply: { ...valid.apply, packageName: 'example.dev/a' },
       },
     ],
+    ['a uv step', { ...lockfileStep('pip', 'heron-web', 'uv.lock'), packageManager: 'uv' }],
     [
       'a poetry step',
-      { ...lockfileStep('uv', 'heron-web', 'poetry.lock'), packageManager: 'poetry' },
+      { ...lockfileStep('pip', 'heron-web', 'poetry.lock'), packageManager: 'poetry' },
     ],
     [
       'a bundler step',
-      { ...lockfileStep('uv', 'rack', 'Gemfile.lock'), packageManager: 'bundler' },
+      { ...lockfileStep('pip', 'rack', 'Gemfile.lock'), packageManager: 'bundler' },
     ],
   ])('rejects %s', (_label, candidate) => {
     expect(fixDispatchStepSchema.safeParse(candidate).success).toBe(false)
@@ -1114,7 +1116,7 @@ describe('renderCallerWorkflow and the majors agent', () => {
 })
 
 describe('releaseTakesNewerPackageManagers', () => {
-  it('takes the release that brought go, uv, pip and composer steps and every later one', () => {
+  it('takes the release that brought go, pip and composer steps and every later one', () => {
     expect(NEWER_PACKAGE_MANAGERS_RELEASE).toBe('v0.4.0')
     for (const tag of ['v0.4.0', 'v0.4.1', 'v0.10.0', 'v1.0.0']) {
       expect(releaseTakesNewerPackageManagers(tag)).toBe(true)

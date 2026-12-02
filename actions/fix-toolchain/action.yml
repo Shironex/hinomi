@@ -55,14 +55,6 @@ inputs:
     description: detect output go_version_file
     required: false
     default: ''
-  setup_uv:
-    description: detect output setup_uv
-    required: false
-    default: 'false'
-  uv_version:
-    description: detect output uv_version
-    required: false
-    default: ''
   setup_php:
     description: detect output setup_php
     required: false
@@ -157,17 +149,6 @@ runs:
       with:
         go-version-file: ${{ inputs.go_version_file }}
         cache: false
-
-    # uv at the version the detect step pins. The fix runner only calls `uv lock --no-build`,
-    # which builds no downloaded package, and only for a project whose own metadata, and that
-    # of its workspace members and path sources, is static (so no build backend of the repo
-    # runs either).
-    - name: Set up uv
-      if: inputs.setup_uv == 'true'
-      uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
-      with:
-        version: ${{ inputs.uv_version }}
-        enable-cache: false
 
     # PHP for composer at the version composer.json names, with composer at an exact version.
     # The fix runner calls composer with --no-scripts and --no-plugins only. github-token is

@@ -152,7 +152,7 @@ export function cratesPublishTimes(
 
 /** The public Go module proxy; a Go applier passes it as the registry. */
 export const GO_PROXY = 'https://proxy.golang.org/'
-/** PyPI's JSON API; the uv and pip appliers pass it as the registry. */
+/** PyPI's JSON API; the pip applier passes it as the registry. */
 export const PYPI_API = 'https://pypi.org/pypi/'
 /** Packagist's p2 metadata; the composer applier passes it as the registry. */
 export const PACKAGIST_API = 'https://repo.packagist.org/p2/'

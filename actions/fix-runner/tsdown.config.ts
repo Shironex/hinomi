@@ -14,5 +14,5 @@ export default defineConfig({
   // JSDoc comments stay in the sources and out of the bundle; license comments are kept.
   outputOptions: { comments: { legal: true, annotation: true, jsdoc: false } },
   // The packages allowed into the bundle; a new one fails the build until it is listed here.
-  deps: { onlyBundle: ['zod', 'yaml', 'smol-toml'] },
+  deps: { onlyBundle: ['zod', 'yaml'] },
 })

@@ -227,7 +227,7 @@ describe('GithubActionsRunner.dispatch', () => {
   })
 })
 
-describe('GithubActionsRunner.dispatch with go, uv, pip or composer steps', () => {
+describe('GithubActionsRunner.dispatch with go, pip or composer steps', () => {
   const LATEST = { sha: 'b'.repeat(40), version: 'v0.4.0' }
   const CALLER = '/repos/Kestrel-Co/Harbor/contents/.github/workflows/hinomi-fix.yml?ref=main'
 

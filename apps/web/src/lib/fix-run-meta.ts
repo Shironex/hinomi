@@ -212,7 +212,7 @@ export const runnerKindOf = (status: Pick<RunnerStatus, 'settings'> | undefined)
   status?.settings.kind ?? 'github_actions'
 
 /**
- * Whether the repo's runner takes go, uv, pip and composer steps, as the server decides it: the
+ * Whether the repo's runner takes go, pip and composer steps, as the server decides it: the
  * local runner always (it is this server's own action), a GitHub Actions caller when the server
  * says so (pinned to the latest release, and that release takes them), a webhook runner never.
  * The others get those steps left out.
@@ -650,7 +650,7 @@ export interface PlanPreview {
   /** Risky steps: never in the fix PR, always listed in its body. */
   risky: FixPlanStep[]
   /**
-   * go, uv, pip and composer steps, safe or risky, held back because the runner is not known to
+   * go, pip and composer steps, safe or risky, held back because the runner is not known to
    * take them (takesNewerPackageManagers). Also in `notSent` or `risky`.
    */
   withheld: FixPlanStep[]

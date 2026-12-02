@@ -57,7 +57,7 @@ const NPM_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$
 const CRATE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 // Go module paths: no leading dash, dot or slash, and no empty, `.` or `..` element.
 const GO_MODULE = /^[A-Za-z0-9][A-Za-z0-9._~+-]*(?:\/[A-Za-z0-9._~+-]+)*$/
-// PEP 508 names (PyPI), as uv.lock and requirements.txt spell them.
+// PEP 508 names (PyPI), as requirements.txt spells them.
 const PYPI_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/
 // Packagist `vendor/package`, lowercase as composer.lock stores it.
 const COMPOSER_NAME = /^[a-z0-9](?:[_.-]?[a-z0-9]+)*\/[a-z0-9](?:(?:[_.]|-{1,2})?[a-z0-9]+)*$/
@@ -85,7 +85,6 @@ const NAME_GRAMMARS: Record<string, { test: (name: string) => boolean; what: str
   bun: { test: (n) => NPM_NAME.test(n), what: 'an npm package name' },
   cargo: { test: (n) => CRATE_NAME.test(n), what: 'a crate name' },
   go: { test: isGoModule, what: 'a Go module path' },
-  uv: { test: (n) => PYPI_NAME.test(n), what: 'a PyPI package name' },
   pip: { test: (n) => PYPI_NAME.test(n), what: 'a PyPI package name' },
   composer: { test: (n) => COMPOSER_NAME.test(n), what: 'a Packagist package name' },
 }
@@ -137,8 +136,7 @@ const branchName = z
  *   `manifest`.
  * - lockfile_update: only the lockfile moves, with `tool` (the step's package manager): cargo
  *   `cargo update -p <packageName>@<from> --precise <to>` for every `from`; go `go get
- *   <packageName>@v<to>`; uv `uv lock --no-build --upgrade-package <packageName>==<to>`; pip the
- *   `==<from>` pin in requirements.txt becomes `==<to>`; composer `composer update
+ *   <packageName>@v<to>`; pip the `==<from>` pin in requirements.txt becomes `==<to>`; composer `composer update
  *   <packageName>:<to> --no-install --no-scripts --no-plugins`.
  */
 function applySchema(version: z.ZodString, name: z.ZodType<string>) {
@@ -172,7 +170,12 @@ export type FixDispatchApply = z.infer<typeof fixDispatchApplySchema>
 const NPM_FAMILY = new Set(['npm', 'pnpm', 'yarn', 'bun'])
 
 /** Package managers a dispatch step can name: every one the runner has an applier for. */
-const stepPackageManagerSchema = packageManagerSchema.exclude(['unknown', 'poetry', 'bundler'])
+const stepPackageManagerSchema = packageManagerSchema.exclude([
+  'unknown',
+  'uv',
+  'poetry',
+  'bundler',
+])
 
 const dispatchStepFields = z.object({
   /** The FixPlan step id, echoed in the result. */
@@ -542,11 +545,11 @@ export interface FixDispatchOptions {
 }
 
 /**
- * Package managers a runner from before the go, uv, pip and composer appliers does not know. A dispatch carrying one of their
+ * Package managers a runner from before the go, pip and composer appliers does not know. A dispatch carrying one of their
  * steps fails that runner's validation as a whole, the npm and Cargo steps with it, so they are
  * sent only to a runner known to take them (FixDispatchOptions.newerPackageManagers).
  */
-export const NEWER_PACKAGE_MANAGERS: readonly PackageManager[] = ['go', 'uv', 'pip', 'composer']
+export const NEWER_PACKAGE_MANAGERS: readonly PackageManager[] = ['go', 'pip', 'composer']
 
 /** The plan's safe steps a runner from before NEWER_PACKAGE_MANAGERS would refuse. */
 export function newerPackageManagerSteps(plan: FixPlan): FixPlanStep[] {
@@ -634,7 +637,7 @@ function majorsRisky(sorted: FixPlanStep[]): FixDispatchRisky[] {
  * Projects a plan into what the runner needs. Safe steps that the runner can apply go in
  * `steps`; a safe step it cannot (manual, no lockfile, or a value that fails the strict
  * checks) is left out and shows in the PR body as not sent. Risky steps go in `risky` only
- * when the agent is on, except those of an unsupported package manager (poetry, bundler); the PR
+ * when the agent is on, except those of an unsupported package manager (uv, poetry, bundler); the PR
  * body lists them either way, from the plan. With `kind: 'majors'`
  * it builds the agent's own dispatch instead: no safe step, the major upgrades in `risky`.
  */

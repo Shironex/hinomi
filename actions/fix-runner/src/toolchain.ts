@@ -8,15 +8,14 @@ export { DEFAULT_PHP_VERSION } from './php-version.js'
 
 // What the reusable workflow installs before the apply step: every package manager among the
 // dispatch's projects (a repo with a pnpm app and a Rust crate gets both), plus Node for the
-// npm family and PHP for composer. pip needs nothing: its fix is a text edit. The detect step turns this into outputs; the workflow gates its setup steps on
-// them. Nothing here runs a tool, it only reads files of the checkout.
+// npm family, Go for go.mod and PHP for composer. pip needs nothing: its fix is a text edit.
+// The detect step turns this into outputs; the workflow gates its setup steps on them.
+// Nothing here runs a tool, it only reads files of the checkout.
 
 /** pnpm version used when no `packageManager` field names one. */
 export const DEFAULT_PNPM_VERSION = '10'
 /** bun version used when no `packageManager` field names one. */
 export const DEFAULT_BUN_VERSION = 'latest'
-/** uv version the runner installs; pinned so a lock never depends on the day it runs. */
-export const DEFAULT_UV_VERSION = '0.13.2'
 /** Composer version the runner installs (2.7 or later has --minimal-changes; needs PHP 7.2.5). */
 export const COMPOSER_VERSION = '2.11.1'
 
@@ -44,7 +43,6 @@ export interface Toolchains {
   rust: { root: string } | null
   /** go.mod of the first Go project, for setup-go's go-version-file. */
   go: { versionFile: string } | null
-  uv: { version: string } | null
   /** PHP `major.minor` and the composer version, for setup-php. */
   php: { version: string; composer: string } | null
 }
@@ -142,7 +140,6 @@ export async function planToolchains(
     bun,
     rust: cargoProject ? { root: cargoProject.root } : null,
     go: goProject ? { versionFile: repoJoin(goProject.root, 'go.mod') } : null,
-    uv: firstOf('uv') ? { version: DEFAULT_UV_VERSION } : null,
     php: composerProject
       ? { version: await findPhpVersion(fs, composerProject.root), composer: COMPOSER_VERSION }
       : null,
@@ -166,8 +163,6 @@ export function toolchainOutputs(toolchains: Toolchains): Record<string, string>
     rust_root: toolchains.rust?.root ?? '',
     setup_go: String(toolchains.go !== null),
     go_version_file: toolchains.go?.versionFile ?? '',
-    setup_uv: String(toolchains.uv !== null),
-    uv_version: toolchains.uv?.version ?? '',
     setup_php: String(toolchains.php !== null),
     php_version: toolchains.php?.version ?? '',
     composer_version: toolchains.php?.composer ?? '',

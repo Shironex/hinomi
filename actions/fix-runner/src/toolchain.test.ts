@@ -9,7 +9,6 @@ import { FIXTURES, commitAll, dispatch, fixtureRepo, git, inputs, step } from '.
 import {
   COMPOSER_VERSION,
   DEFAULT_PHP_VERSION,
-  DEFAULT_UV_VERSION,
   findPhpVersion,
   planToolchains,
   toolchainOutputs,
@@ -72,8 +71,6 @@ describe('runDetect toolchains', () => {
       rust_root: 'tools/cli',
       setup_go: 'false',
       go_version_file: '',
-      setup_uv: 'false',
-      uv_version: '',
       setup_php: 'false',
       php_version: '',
       composer_version: '',
@@ -116,29 +113,25 @@ describe('runDetect toolchains', () => {
       bun: { version: 'latest' },
       rust: null,
       go: null,
-      uv: null,
       php: null,
     })
   })
 
-  it('sets up Go, uv and PHP with composer for their projects, and nothing for pip', async () => {
+  it('sets up Go and PHP with composer for their projects, and nothing for pip', async () => {
     const root = await fixtureRepo('npm-overrides')
     const fs = nodeRepoFs(root)
     mkdirSync(join(root, 'web'))
     await fs.write('web/composer.json', JSON.stringify({ require: { php: '^8.2 || ^8.3' } }))
     const toolchains = await planToolchains(fs, [
       { root: 'svc', packageManager: 'go' },
-      { root: 'api', packageManager: 'uv' },
       { root: 'tools', packageManager: 'pip' },
       { root: 'web', packageManager: 'composer' },
     ])
     expect(toolchainOutputs(toolchains)).toMatchObject({
-      package_managers: 'go,uv,pip,composer',
+      package_managers: 'go,pip,composer',
       setup_node: 'false',
       setup_go: 'true',
       go_version_file: 'svc/go.mod',
-      setup_uv: 'true',
-      uv_version: DEFAULT_UV_VERSION,
       setup_php: 'true',
       php_version: '8.2',
       composer_version: COMPOSER_VERSION,

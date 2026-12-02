@@ -1,12 +1,9 @@
-import { parse as parseToml, TomlDate } from 'smol-toml'
 import { FixRunnerError } from './errors.js'
 
-// Just enough TOML for Cargo.toml, Cargo.lock, .cargo/config.toml and uv's files: a scanner
-// that walks the tables and key/value pairs of a document and reports where each value sits in
-// the text, so an edit replaces those characters only and leaves comments, order and layout as
-// they were. Values are not converted beyond plain strings and booleans. Code that reads
-// settings and must see what TOML really means uses tomlDocument instead, which parses with a
-// conforming parser rather than this scanner.
+// Just enough TOML for Cargo.toml, Cargo.lock and .cargo/config.toml: a scanner that walks
+// the tables and key/value pairs of a document and reports where each value sits in the
+// text, so an edit replaces those characters only and leaves comments, order and layout as
+// they were. Values are not converted to data beyond plain strings and booleans.
 
 export interface TomlEntry {
   /** Header of the table the pair is in, e.g. `['target', 'cfg(unix)', 'dependencies']`. */
@@ -238,52 +235,4 @@ export function scalarValue(text: string, entry: TomlEntry): string | boolean | 
   if (raw === 'true') return true
   if (raw === 'false') return false
   return decodeString(raw)
-}
-
-// ---------------------------------------------------------------------------
-// The document as data
-
-/** A value Hinomi does not convert (numbers, dates). */
-export class TomlOther {
-  constructor(readonly raw: string) {}
-}
-
-/** A TOML table. A Map, so a key such as `__proto__` is only ever a key. */
-export type TomlTable = Map<string, TomlValue>
-export type TomlValue = string | boolean | TomlValue[] | TomlTable | TomlOther
-
-export const isTomlTable = (value: TomlValue | undefined): value is TomlTable =>
-  value instanceof Map
-
-function fromParsed(value: unknown): TomlValue {
-  if (typeof value === 'string' || typeof value === 'boolean') return value
-  if (Array.isArray(value)) return value.map(fromParsed)
-  if (typeof value === 'object' && value !== null && !(value instanceof TomlDate)) {
-    const table: TomlTable = new Map()
-    for (const key of Object.keys(value)) {
-      table.set(key, fromParsed((value as Record<string, unknown>)[key]))
-    }
-    return table
-  }
-  return new TomlOther(String(value))
-}
-
-/**
- * A TOML document as nested tables, read by a conforming TOML 1.0 parser (smol-toml), so every
- * way TOML spells a key folds together (`[project]`, `project.name = ...`, an inline
- * `project = { ... }`) and strings end where TOML says they do. The parser builds null
- * prototype objects, which are copied into Maps. Throws FixRunnerError when the document is
- * malformed or sets a key twice, so a caller can refuse what it cannot read.
- */
-export function tomlDocument(text: string): TomlTable {
-  let parsed: unknown
-  try {
-    parsed = parseToml(text)
-  } catch (error) {
-    const message = error instanceof Error ? (error.message.split('\n')[0] ?? '') : ''
-    throw new FixRunnerError(`TOML: ${message}`, { cause: error })
-  }
-  const doc = fromParsed(parsed)
-  if (!isTomlTable(doc)) throw new FixRunnerError('TOML: the document is not a table')
-  return doc
 }

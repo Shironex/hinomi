@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { parseFixResult, type FixDispatchStep } from '@hinomi/shared'
 import { describe, expect, it } from 'vitest'
 import {
@@ -11,14 +11,6 @@ import {
 } from './appliers/composer.js'
 import { GO_ENV, parseGoMod } from './appliers/go.js'
 import { requirementPins } from './appliers/pip.js'
-import {
-  normalizePypiName,
-  runnerPython,
-  sourceIsPypi,
-  uvApplier,
-  uvEnv,
-  uvLockPackages,
-} from './appliers/uv.js'
 import { detectProject } from './detect.js'
 import { isAllowedPatchPath } from './patch.js'
 import { runApply, versionLine } from './pipeline.js'
@@ -47,17 +39,15 @@ import {
   type PmHandler,
 } from './testing.js'
 
-// The lockfile update ecosystems: Go modules (go.mod and go.sum), uv (uv.lock),
-// requirements.txt pins and composer (composer.lock). Each fixture repo is the lockfile
+// The lockfile update ecosystems: Go modules (go.mod and go.sum), requirements.txt pins and composer (composer.lock). Each fixture repo is the lockfile
 // before; the fake tool writes the lockfile after, as the real one would, and the tests check
 // the commands the runner starts never run package code. Fictional packages only.
 
-type Tool = 'go' | 'uv' | 'pip' | 'composer'
+type Tool = 'go' | 'pip' | 'composer'
 
-const ECOSYSTEM: Record<Tool, string> = { go: 'Go', uv: 'PyPI', pip: 'PyPI', composer: 'Packagist' }
+const ECOSYSTEM: Record<Tool, string> = { go: 'Go', pip: 'PyPI', composer: 'Packagist' }
 const LOCKFILE: Record<Tool, string> = {
   go: 'go.mod',
-  uv: 'uv.lock',
   pip: 'requirements.txt',
   composer: 'composer.lock',
 }
@@ -101,8 +91,7 @@ function fakeTool(
       const message = fail?.(args) ?? null
       if (message) return { code: 1, output: `${message}\n` }
       const fs = nodeRepoFs(root)
-      const lockfile =
-        args[0] === 'get' ? 'go.mod' : args[0] === 'lock' ? 'uv.lock' : 'composer.lock'
+      const lockfile = args[0] === 'get' ? 'go.mod' : 'composer.lock'
       for (const [file, text] of Object.entries(after((await fs.read(lockfile)) ?? '', args))) {
         await fs.write(file, text)
       }
@@ -244,78 +233,6 @@ describe('Go modules', () => {
       ['failed', 'install_failed'],
     ])
     expect(readText(root, 'go.mod')).toContain('example.dev/wren/net v0.3.1 // indirect')
-  })
-})
-
-// ---------------------------------------------------------------------------
-// uv
-
-describe('uv', () => {
-  it('reads packages and their registries from uv.lock', () => {
-    const lock = readText(join(FIXTURES, 'uv-project'), 'uv.lock')
-    expect(uvLockPackages(lock)).toEqual([
-      { name: 'heron-web', version: '2.3.0', registry: 'https://pypi.org/simple' },
-      { name: 'kestrel-api', version: '0.1.0', registry: null },
-      { name: 'plover-sig', version: '1.0.2', registry: 'https://pypi.org/simple' },
-      {
-        name: 'wren-dom',
-        version: '0.4.0',
-        registry: 'https://pypi.internal.example.dev/simple',
-      },
-    ])
-  })
-
-  const isLock = (args: string[]) => args[0] === 'lock' && !args.includes('--check')
-  const uvAfter = (before: string, args: string[]) => {
-    let lock = before
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] !== '--upgrade-package') continue
-      const [name, version] = (args[i + 1] ?? '').split('==') as [string, string]
-      lock = lock.replace(
-        new RegExp(`(name = "${normalizePypiName(name)}"\\nversion = )"[^"]+"`),
-        `$1"${version}"`,
-      )
-    }
-    return { 'uv.lock': lock }
-  }
-
-  it('locks with --no-build and an exact upgrade, and checks the lock as its install', async () => {
-    const root = await fixtureRepo('uv-project')
-    const exec = fakeExec(fakeTool(root, 'uv 0.13.2', isLock, uvAfter))
-    const times = mockPublishTimes({ 'plover-sig@1.0.4': OLD, 'wren-dom@0.4.2': OLD })
-    const { result, patch } = await runApply(
-      inputs(
-        dispatch([
-          // GitHub's spelling of the name; the lockfile's is normalized.
-          toolStep(1, 'uv', 'Plover_Sig', '1.0.2', '1.0.4'),
-          toolStep(2, 'uv', 'wren-dom', '0.4.0', '0.4.2'),
-        ]),
-      ),
-      deps(root, exec, times),
-    )
-    expect(result.steps.map((s) => [s.status, s.reason])).toEqual([
-      ['applied', null],
-      // From a private index: no PyPI publish time to trust, so the gate holds it back.
-      ['skipped', 'too_new'],
-    ])
-    expect(exec.calls.map(argv)).toEqual([
-      'uv --version',
-      'uv lock --no-build --upgrade-package Plover_Sig==1.0.4',
-      'uv lock --check --no-build',
-    ])
-    expect(times.requests).toEqual([`${PYPI_API}plover-sig@1.0.4`])
-    for (const call of exec.calls.slice(1)) {
-      const vars = call.command.env ?? {}
-      expect(vars).toMatchObject({ UV_PYTHON_DOWNLOADS: 'never', UV_KEYRING_PROVIDER: 'disabled' })
-      for (const key of ['UV_PYTHON', 'UV_PROJECT_ENVIRONMENT', 'UV_CACHE_DIR']) {
-        expect(isAbsolute(vars[key] ?? ''), key).toBe(true)
-        expect((vars[key] ?? '').startsWith(root), key).toBe(false)
-      }
-    }
-    expect(result.patch?.files).toEqual(['uv.lock'])
-    expect(patch).toContain('+version = "1.0.4"')
-    expect(result.checks).toEqual([])
-    expect(result.install.status).toBe('ok')
   })
 })
 
@@ -491,90 +408,6 @@ describe('requirements.txt', () => {
       ),
     )
     expect(result.steps[0]).toMatchObject({ status: 'applied' })
-  })
-})
-
-describe('uv: where a package comes from now', () => {
-  const isUvLock = (args: string[]) => args[0] === 'lock'
-
-  it.each([
-    [
-      'a uv.toml in the project',
-      { 'uv.toml': 'index-url = "https://mirror.example.dev/simple"\n' },
-    ],
-    ['a uv.toml above the project', { '../uv.toml': '' }],
-    [
-      'an index setting under [tool.uv]',
-      { pyproject: '[tool.uv]\nextra-index-url = ["https://mirror.example.dev/simple"]\n' },
-    ],
-    ['find-links under [tool.uv]', { pyproject: '[tool.uv]\nfind-links = ["./wheels"]\n' }],
-    [
-      'a [[tool.uv.index]] other than PyPI',
-      { pyproject: '[[tool.uv.index]]\nname = "m"\nurl = "https://mirror.example.dev/simple"\n' },
-    ],
-    [
-      'a [tool.uv.sources] entry for the package',
-      { pyproject: '[tool.uv.sources]\nplover-sig = { index = "m" }\n' },
-    ],
-    [
-      'a [tool.uv.sources.<package>] table',
-      { pyproject: '[tool.uv.sources.Plover_Sig]\ngit = "https://example.dev/plover.git"\n' },
-    ],
-  ])('trusts no PyPI publish time with %s', async (_label, extra: Record<string, string>) => {
-    const nested = '../uv.toml' in extra
-    const root = await fixtureRepo('uv-project', async (dir) => {
-      const fs = nodeRepoFs(dir)
-      for (const [file, text] of Object.entries(extra)) {
-        if (file === 'pyproject') {
-          await fs.write('pyproject.toml', `${(await fs.read('pyproject.toml')) ?? ''}\n${text}`)
-        } else if (file === '../uv.toml') {
-          // The project in a sub folder, the uv.toml at the repo root above it.
-          mkdirSync(join(dir, 'py'))
-          for (const name of ['pyproject.toml', 'uv.lock']) {
-            await fs.write(`py/${name}`, (await fs.read(name)) ?? '')
-          }
-          await fs.write('uv.toml', text)
-        } else {
-          await fs.write(file, text)
-        }
-      }
-    })
-    const times = mockPublishTimes({ 'plover-sig@1.0.4': OLD })
-    const step = {
-      ...toolStep(1, 'uv', 'plover-sig', '1.0.2', '1.0.4'),
-      lockfile: nested ? 'py/uv.lock' : 'uv.lock',
-    }
-    const { result } = await runApply(
-      inputs(dispatch([step])),
-      deps(root, fakeExec(fakeTool(root, 'uv 0.13.2', isUvLock, () => ({}))), times),
-    )
-    expect(result.steps[0]).toMatchObject({ status: 'skipped', reason: 'too_new' })
-    expect(times.requests).toEqual([])
-  })
-
-  it('still trusts PyPI with an explicit index the package is not sourced from', async () => {
-    const root = await fixtureRepo('uv-project', async (dir) => {
-      const fs = nodeRepoFs(dir)
-      const extra =
-        '[[tool.uv.index]]\nname = "m"\nurl = "https://mirror.example.dev/simple"\nexplicit = true\n'
-      await fs.write('pyproject.toml', `${(await fs.read('pyproject.toml')) ?? ''}\n${extra}`)
-    })
-    expect(await sourceIsPypi(nodeRepoFs(root), '.', 'plover-sig')).toBe(true)
-    expect(await sourceIsPypi(nodeRepoFs(root), '.', 'Plover.Sig')).toBe(true)
-  })
-
-  it('finds an interpreter on PATH outside the checkout only', () => {
-    const checkout = mkdtempSync(join(tmpdir(), 'hinomi-checkout-'))
-    const inside = join(checkout, 'tools')
-    mkdirSync(inside)
-    writeFileSync(join(inside, 'python3'), '#!/bin/sh\n', { mode: 0o755 })
-    const outside = mkdtempSync(join(tmpdir(), 'hinomi-bin-'))
-    writeFileSync(join(outside, 'python3'), '#!/bin/sh\n', { mode: 0o755 })
-    expect(runnerPython(checkout, [inside, 'relative/bin', outside].join(delimiter))).toBe(
-      join(outside, 'python3'),
-    )
-    expect(runnerPython(checkout, inside)).toBeNull()
-    expect(uvEnv(checkout, null).UV_PYTHON).toMatch(/no-python3-on-path$/)
   })
 })
 
@@ -815,7 +648,7 @@ describe('detection and the patch allowlist for the new ecosystems', () => {
       await fs.write('package.json', JSON.stringify({ name: 'shop', packageManager: 'npm@11.6.0' }))
       await fs.write('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: {} }))
       await fs.write('requirements.txt', 'plover-sig==1.0.2\n')
-      await fs.write('uv.lock', 'version = 1\n')
+      await fs.write('constraints.txt', 'plover-sig==1.0.2\n')
     })
     const fs = nodeRepoFs(root)
     expect(await detectProject(fs, '.', 'composer')).toEqual({
@@ -826,10 +659,9 @@ describe('detection and the patch allowlist for the new ecosystems', () => {
       ok: true,
       project: { packageManager: 'npm', declaredVersion: '11.6.0' },
     })
-    // uv.lock beside requirements.txt is one Python project with two lockfiles: ambiguous.
-    expect(await detectProject(fs, '.', 'pip')).toEqual({
-      ok: false,
-      problem: 'several lockfiles in .: uv, pip',
+    expect(await detectProject(fs, '.', 'pip')).toMatchObject({
+      ok: true,
+      project: { packageManager: 'pip', lockfile: 'requirements.txt' },
     })
     expect(await detectProject(nodeRepoFs(join(FIXTURES, 'go-module')), '.', 'go')).toMatchObject({
       ok: true,
@@ -839,18 +671,13 @@ describe('detection and the patch allowlist for the new ecosystems', () => {
 
   it('allows the lockfiles of the new ecosystems and nothing beside them', () => {
     const none = new Set<string>()
-    for (const path of [
-      'go.mod',
-      'svc/go.sum',
-      'uv.lock',
-      'tools/requirements.txt',
-      'web/composer.lock',
-    ]) {
+    for (const path of ['go.mod', 'svc/go.sum', 'tools/requirements.txt', 'web/composer.lock']) {
       expect(isAllowedPatchPath(path, none)).toBe(true)
     }
     for (const path of [
       'composer.json',
       'pyproject.toml',
+      'uv.lock',
       'uv.toml',
       'go.work',
       'setup.py',
@@ -872,8 +699,8 @@ describe('the tool version in the result', () => {
     expect(versionLine(composerApplier, composer)).toBe(
       'Composer version 2.11.1 2026-10-30 14:17:07',
     )
-    expect(versionLine(uvApplier, `uv ${'9'.repeat(80)}\n`)).toHaveLength(64)
-    expect(versionLine(uvApplier, '\n')).toBeNull()
+    expect(versionLine(composerApplier, `Composer version ${'9'.repeat(80)}\n`)).toHaveLength(64)
+    expect(versionLine(composerApplier, '\n')).toBeNull()
   })
 })
 

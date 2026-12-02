@@ -128,8 +128,6 @@ jobs:
           rust_root: ${{ steps.detect.outputs.rust_root }}
           setup_go: ${{ steps.detect.outputs.setup_go }}
           go_version_file: ${{ steps.detect.outputs.go_version_file }}
-          setup_uv: ${{ steps.detect.outputs.setup_uv }}
-          uv_version: ${{ steps.detect.outputs.uv_version }}
           setup_php: ${{ steps.detect.outputs.setup_php }}
           php_version: ${{ steps.detect.outputs.php_version }}
           composer_version: ${{ steps.detect.outputs.composer_version }}
@@ -254,8 +252,6 @@ jobs:
           rust_root: ${{ steps.detect.outputs.rust_root }}
           setup_go: ${{ steps.detect.outputs.setup_go }}
           go_version_file: ${{ steps.detect.outputs.go_version_file }}
-          setup_uv: ${{ steps.detect.outputs.setup_uv }}
-          uv_version: ${{ steps.detect.outputs.uv_version }}
           setup_php: ${{ steps.detect.outputs.setup_php }}
           php_version: ${{ steps.detect.outputs.php_version }}
           composer_version: ${{ steps.detect.outputs.composer_version }}

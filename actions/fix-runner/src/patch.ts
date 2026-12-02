@@ -20,7 +20,6 @@ export const DEPENDENCY_FILE_NAMES: readonly string[] = [
   'Cargo.lock',
   'go.mod',
   'go.sum',
-  'uv.lock',
   'requirements.txt',
   'composer.lock',
 ]

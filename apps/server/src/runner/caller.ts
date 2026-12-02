@@ -218,7 +218,7 @@ export async function readCaller(
 }
 
 /**
- * Whether the caller runs a workflow that takes go, uv, pip and composer steps: only when it is
+ * Whether the caller runs a workflow that takes go, pip and composer steps: only when it is
  * pinned to the latest release's commit (`current`) and that release is
  * NEWER_PACKAGE_MANAGERS_RELEASE or later. A caller pinned to another commit, a moving ref, or
  * one that could not be read, and every caller while the latest release predates those steps,

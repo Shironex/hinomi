@@ -148,7 +148,7 @@ describe('previewPlan', () => {
   })
 })
 
-describe('previewPlan with go, uv, pip or composer steps', () => {
+describe('previewPlan with go, pip or composer steps', () => {
   const plan = PLANS[0]!
   const go = {
     ...plan.steps[0]!,

@@ -415,7 +415,7 @@ describe('Fix with Hinomi', () => {
   })
 })
 
-describe('go, uv, pip and composer steps and the runner that would take them', () => {
+describe('go, pip and composer steps and the runner that would take them', () => {
   const plan = PLANS[0]!
   const repoId = plan.repo.id
   const goApply = (to: string) => ({
