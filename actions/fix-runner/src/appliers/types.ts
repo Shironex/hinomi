@@ -79,6 +79,11 @@ export interface Applier {
     options: InstallOptions,
   ): InstallCommands | Promise<InstallCommands>
   /**
+   * Repo paths the lockfile install must leave byte for byte as they were; the install fails
+   * when one changed. Optional: only a tool whose lock step is meant to touch nothing else.
+   */
+  untouchedByLockfileInstall?(ctx: ProjectContext): string[]
+  /**
    * The frozen install that precedes the checks in `full` mode; null when the tool has none
    * that runs no package code (pip), and the install counts as passed. `refused` fails the
    * install with that reason without running anything.

@@ -11,8 +11,9 @@ import type { Applier, EditOutcome, ProjectContext } from './types.js'
 
 // Composer with composer.lock. A step is a lockfile_update: one `composer update` with the
 // partial update syntax `<vendor/package>:<to>` for every step, `--minimal-changes` so other
-// packages stay where they are, and `--no-install`, so only composer.lock is written and no
-// package is downloaded or installed. `--no-scripts` keeps the root composer.json scripts (and
+// packages stay where they are, and `--no-install`, so no package is downloaded or installed
+// and, with `config.bump-after-update` refused (configProblem), only composer.lock is written.
+// `--no-scripts` keeps the root composer.json scripts (and
 // every package script) from running and `--no-plugins` keeps plugins from loading, so no
 // package code runs. composer.json is not edited: a root requirement whose range excludes
 // `to` makes the update fail, and the step is reported as install_failed. A composer.json
@@ -73,6 +74,8 @@ function composerDirs(): Readonly<Record<string, string>> {
  * refused rather than trusting that every command composer runs ignores it.
  */
 const UNOVERRIDABLE_PATH_KEYS = ['archive-dir'] as const
+
+const BUMP_KEY = 'bump-after-update'
 
 /** The root version when composer.json gives none: what composer guesses on a main branch. */
 export const DEFAULT_ROOT_VERSION = 'dev-main'
@@ -135,11 +138,24 @@ export function composerCommand(
   return { file: 'composer', args: [...args], env: composerEnv(rootVersion) }
 }
 
-/** Why composer.json's `config` sets a path the runner cannot override, null when it does not. */
+/**
+ * Why composer.json's `config` sets something the runner cannot override, null when it does
+ * not: a path no environment variable overrides, or `bump-after-update`. With it set (`true`,
+ * `"dev"` or `"no-dev"`; composer bumps for anything but `false`) `composer update` also
+ * rewrites composer.json and records the bumped content-hash in composer.lock. The patch carries
+ * no composer.json, so the published lock would not match the repo's. Composer reads it from
+ * `config` only (no environment variable) and its `--bump-after-update` flag can only turn
+ * bumping on, so the step is refused.
+ */
 export function configProblem(data: unknown): string | null {
   const config = isJsonObject(data) && isJsonObject(data.config) ? data.config : null
-  const key = UNOVERRIDABLE_PATH_KEYS.find((name) => config !== null && Object.hasOwn(config, name))
-  return key ? `composer.json sets config.${key}, a path Hinomi cannot override` : null
+  if (config === null) return null
+  const key = UNOVERRIDABLE_PATH_KEYS.find((name) => Object.hasOwn(config, name))
+  if (key) return `composer.json sets config.${key}, a path Hinomi cannot override`
+  if (Object.hasOwn(config, BUMP_KEY) && config[BUMP_KEY] !== false) {
+    return `composer.json sets config.${BUMP_KEY}, which would rewrite composer.json and make the lock not match it; Hinomi cannot turn it off`
+  }
+  return null
 }
 
 /** How deep under vendor a committed symlink is looked for (vendor/<vendor>/<package>). */
@@ -363,6 +379,10 @@ export const composerApplier: Applier = {
   },
 
   applyStep: checkStep,
+
+  // The lock step writes composer.lock alone once config.bump-after-update is refused; a
+  // composer.json that changed under it anyway would leave the published lock not matching it.
+  untouchedByLockfileInstall: (ctx) => [repoJoin(ctx.root, 'composer.json')],
 
   lockfileInstall(ctx, { steps }) {
     return composerUpdateCommand(steps, rootVersionOf(composerJsonOf(ctx.fs, ctx.root))) ?? []

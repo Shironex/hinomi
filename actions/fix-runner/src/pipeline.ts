@@ -235,12 +235,22 @@ class ApplyRun {
   ): Promise<Attempt> {
     const commands = await installCommands(entry.applier, entry.ctx, { repoGate, steps })
     this.install.ran = true
+    const guarded = entry.applier.untouchedByLockfileInstall?.(entry.ctx) ?? []
+    const before = await Promise.all(guarded.map((path) => this.deps.fs.readBytes(path)))
     const outputs: string[] = []
     for (const command of commands) {
       const result = await this.run(command, entry.project.root, INSTALL_TIMEOUT_MS)
       this.install.durationMs += result.durationMs
       outputs.push(result.output)
       if (result.code !== 0) return { ok: false, output: outputs.join('\n') }
+    }
+    for (const [index, path] of guarded.entries()) {
+      const after = await this.deps.fs.readBytes(path)
+      const was = before[index] ?? null
+      if (was === null ? after !== null : after === null || !was.equals(after)) {
+        outputs.push(`the lockfile install changed ${path}, which it must leave as it was`)
+        return { ok: false, output: outputs.join('\n') }
+      }
     }
     return { ok: true, output: outputs.join('\n') }
   }

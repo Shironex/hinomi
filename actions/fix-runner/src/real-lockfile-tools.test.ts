@@ -418,3 +418,77 @@ describe('real composer update', () => {
     60_000,
   )
 })
+
+describe('real composer and bump-after-update', () => {
+  it.skipIf(!available('composer', ['--version', '--no-plugins']))(
+    'bumps composer.json in a plain update, and the runner refuses the step instead',
+    async () => {
+      const dists = tempDir('dists')
+      for (const [slug, version] of [
+        ['http', '3.1.0'],
+        ['uri', '1.2.0'],
+        ['uri', '1.2.4'],
+      ] as const) {
+        const manifest = JSON.stringify({ name: `kestrel/${slug}`, version })
+        writeFile(
+          join(dists, `${slug}-${version}.zip`),
+          storedZip({ 'composer.json': manifest, 'src/Kestrel.php': '<?php\n' }),
+        )
+      }
+      const env = {
+        ...baseEnv(),
+        COMPOSER_HOME: tempDir('composer-home'),
+        COMPOSER_CACHE_DIR: tempDir('composer-cache'),
+        COMPOSER_NO_INTERACTION: '1',
+        COMPOSER_ROOT_VERSION: 'dev-main',
+      }
+      const update = (cwd: string, extra: string[] = []) =>
+        spawnSync(
+          'composer',
+          ['update', ...extra, '--no-install', '--no-scripts', '--no-plugins', '--no-audit'],
+          { cwd, env, encoding: 'utf8' },
+        )
+      const repo = () =>
+        fixtureRepo('real-composer', (dir) => {
+          const path = join(dir, 'composer.json')
+          writeFileSync(path, readFileSync(path, 'utf8').replaceAll('DISTS', dists))
+          const r = update(dir, ['--with', 'kestrel/uri:1.2.0'])
+          if (r.status !== 0) return Promise.reject(new Error(r.stderr))
+          const json = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+          writeFileSync(
+            path,
+            JSON.stringify({ ...json, config: { 'bump-after-update': true } }, null, 2),
+          )
+          return Promise.resolve()
+        })
+      // The premise: composer's own update rewrites composer.json and the lock's content hash.
+      const plain = await repo()
+      const jsonBefore = readText(plain, 'composer.json')
+      const lockBefore = readText(plain, 'composer.lock')
+      expect(update(plain).status).toBe(0)
+      expect(readText(plain, 'composer.json')).not.toBe(jsonBefore)
+      expect(readText(plain, 'composer.lock')).not.toBe(lockBefore)
+      rmSync(plain, { recursive: true, force: true })
+
+      const root = await repo()
+      const json = readText(root, 'composer.json')
+      const lock = readText(root, 'composer.lock')
+      try {
+        const { result } = await runApply(
+          inputs(
+            dispatch([toolStep(1, 'composer', 'composer.lock', 'kestrel/uri', '1.2.0', '1.2.4')]),
+          ),
+          runnerDeps(root, env, { 'kestrel/uri@1.2.4': OLD }, 'composer'),
+        )
+        expect(result.steps[0]).toMatchObject({ status: 'skipped', reason: 'manual_specifier' })
+        expect(result.steps[0]?.detail).toContain('bump-after-update')
+        expect(result.patch).toBeNull()
+        expect(readText(root, 'composer.json')).toBe(json)
+        expect(readText(root, 'composer.lock')).toBe(lock)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+    120_000,
+  )
+})
