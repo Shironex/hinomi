@@ -132,6 +132,20 @@ function step(input: StepInput): FixPlanStep {
   }
 }
 
+/** A composer lockfile update: a package one of the runners that predate composer cannot take. */
+function composerStep(pkg: string, from: string, to: string, order: number, findings: number[]) {
+  const base = step({ pkg, from, to, order, findings, advisories: ['GHSA-k4wq-2m7v-x9pc'] })
+  return {
+    ...base,
+    id: `lockfile_update:Packagist:${pkg}:${to}:composer.lock`,
+    ecosystem: 'Packagist',
+    lockfile: 'composer.lock',
+    packageManager: 'composer',
+    workspaces: [],
+    apply: { type: 'lockfile_update', tool: 'composer', packageName: pkg, from: [from], to },
+  } satisfies FixPlanStep
+}
+
 function unfixed(
   pkg: string,
   installed: string,
@@ -159,7 +173,12 @@ function plan(
   repo: RepoRef,
   scanRunId: number,
   steps: FixPlanStep[],
-  rest: { unfixed?: FixPlanUnfixed[]; total?: number; previous?: FixPlan['previous'] } = {},
+  rest: {
+    unfixed?: FixPlanUnfixed[]
+    total?: number
+    previous?: FixPlan['previous']
+    projects?: FixPlan['projects']
+  } = {},
 ): FixPlan {
   const safe = steps.filter((s) => s.risk === 'safe')
   const ids = (list: FixPlanStep[]) => new Set(list.flatMap((s) => s.findingIds)).size
@@ -170,7 +189,7 @@ function plan(
     repo,
     scanRunId,
     createdAt: ago(0.25),
-    projects: [
+    projects: rest.projects ?? [
       { lockfile: 'pnpm-lock.yaml', root: '.', packageManager: 'pnpm', workspaces: ['.'] },
     ],
     steps,
@@ -324,7 +343,28 @@ export const PLANS: FixPlan[] = [
       byTier: { dev: 1 },
     }),
   ]),
-  simple(R.mailer, 'proxyline', '3.0.4', '3.0.6', [117]),
+  // A composer step beside an npm one, for a runner that does not take composer yet.
+  plan(
+    R.mailer,
+    SCAN,
+    [
+      step({
+        pkg: 'proxyline',
+        from: '3.0.4',
+        to: '3.0.6',
+        order: 1,
+        findings: [117],
+        advisories: ['GHSA-mail-q7x2-m9vp'],
+      }),
+      composerStep('kestrel/uri', '1.2.0', '1.2.4', 2, [122]),
+    ],
+    {
+      projects: [
+        { lockfile: 'pnpm-lock.yaml', root: '.', packageManager: 'pnpm', workspaces: ['.'] },
+        { lockfile: 'composer.lock', root: '.', packageManager: 'composer', workspaces: [] },
+      ],
+    },
+  ),
   simple(R.webhooks, 'cookie-jar-lite', '1.3.0', '1.3.2', [118]),
   simple(R.paymentsSdk, 'streamtap', '0.9.1', '0.9.4', [119]),
   simple(R.reports, 'yamlette', '2.0.4', '2.0.9', [120]),
