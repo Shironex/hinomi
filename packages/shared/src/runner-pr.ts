@@ -84,7 +84,6 @@ const CHANGE_LABELS: Record<Exclude<FixPlanStep['apply']['type'], 'lockfile_upda
 const UPDATE_LABELS: Record<LockfileUpdateTool, string> = {
   cargo: 'cargo update',
   go: 'go get',
-  uv: 'uv lock',
   pip: 'pin edit',
   composer: 'composer update',
 }

@@ -524,15 +524,15 @@ export const packageManagerSchema = z.enum(PACKAGE_MANAGERS)
 export type PackageManager = z.infer<typeof packageManagerSchema>
 
 /** Package managers a lockfile_update names as its tool. All but cargo only ever take that type. */
-export const LOCKFILE_UPDATE_TOOLS = ['cargo', 'go', 'uv', 'pip', 'composer'] as const
+export const LOCKFILE_UPDATE_TOOLS = ['cargo', 'go', 'pip', 'composer'] as const
 export type LockfileUpdateTool = (typeof LOCKFILE_UPDATE_TOOLS)[number]
 
 /**
- * Package managers whose lockfiles Hinomi reads but whose fixes the runner never applies, and
- * why: their lock step runs package code and has no switch to turn that off. Steps for them are
- * `manual` with the risk reason `unsupported_package_manager`.
+ * Package managers whose lockfiles Hinomi reads but whose fixes the runner does not apply, and
+ * why. Steps for them are `manual` with the risk reason `unsupported_package_manager`.
  */
 export const UNSUPPORTED_PACKAGE_MANAGERS = {
+  uv: 'uv.lock fixes are not supported yet: uv cannot lock without running a Python interpreter, and with one it may run the build backend of the repo. See docs/runners.md.',
   poetry:
     'Poetry builds source distributions to read their metadata while it locks, which runs package code, and has no option to turn that off, so Hinomi does not update poetry.lock.',
   bundler:
@@ -582,8 +582,8 @@ export type ReleaseAge = z.infer<typeof releaseAgeSchema>
  * - override: set `key` to `value` under `field` of the root `manifest`, then install.
  *   `field` is `pnpm.overrides` (pnpm), `overrides` (npm, bun) or `resolutions` (yarn).
  * - lockfile_update: the lockfile alone moves from `from` to `to` with `tool`'s own update
- *   (`cargo update --precise`, `go get`, `uv lock --upgrade-package`, a pin edit in
- *   requirements.txt, `composer update`); nothing else is edited.
+ *   (`cargo update --precise`, `go get`, a pin edit in requirements.txt,
+ *   `composer update`); nothing else is edited.
  * - manual: Hinomi does not know the package manager; a person applies it.
  */
 export const fixPlanApplySchema = z.discriminatedUnion('type', [

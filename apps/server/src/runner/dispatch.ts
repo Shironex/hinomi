@@ -49,7 +49,7 @@ export interface PrepareDispatchOptions {
   /** The correlation id. Random by default. */
   correlationId?: () => string
   /**
-   * Whether this runner takes steps of the NEWER_PACKAGE_MANAGERS (go, uv, pip, composer).
+   * Whether this runner takes steps of the NEWER_PACKAGE_MANAGERS (go, pip, composer).
    * Absent means no: a runner from before them refuses the whole dispatch, so those steps are
    * left out and the npm and Cargo steps still go.
    */

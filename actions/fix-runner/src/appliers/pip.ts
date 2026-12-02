@@ -4,7 +4,6 @@ import { PYPI_API } from '../registry.js'
 import { repoDirname, type RepoFs } from '../repo-fs.js'
 import { compareVersions } from '../semver.js'
 import type { Applier, EditOutcome, ProjectContext } from './types.js'
-import { normalizePypiName } from './uv.js'
 
 // requirements.txt with exact pins. The file is its own lockfile, so a step is a
 // lockfile_update the runner makes as a text edit: the `==<from>` pin of the package becomes
@@ -29,6 +28,9 @@ export interface RequirementPin {
 
 // name, optional extras, `==` (not `===`), the version up to whitespace, `;`, `#` or `\`.
 const PIN = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==(?!=)\s*([^\s;#\\]+)/
+
+/** PEP 503 normalized name: lowercase, runs of `-`, `_` and `.` become one `-`. */
+export const normalizePypiName = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '-')
 
 /** The index PyPI publish times hold for, as `--index-url` may name it. */
 const PYPI_SIMPLE = new Set(['https://pypi.org/simple', 'https://pypi.org/simple/'])

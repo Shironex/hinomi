@@ -1,8 +1,8 @@
 import { createRequire } from "node:module";
-import { access, mkdir, readFile as readFile$1, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { delimiter, isAbsolute, join, posix, relative, resolve } from "node:path";
+import { access, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, appendFileSync, constants, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -4604,7 +4604,7 @@ const initializer = (inst, issues) => {
 const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, void 0, { Parent: Error });
 
 // ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/parse.js
-const parse$4 = /* @__PURE__ */ _parse(ZodRealError);
+const parse$3 = /* @__PURE__ */ _parse(ZodRealError);
 const parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 const safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
 const safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
@@ -4736,7 +4736,7 @@ const ZodType = /*@__PURE__*/ $constructor("ZodType", (inst, def) => {
 		own(this, "~standard", value);
 	},
 	parse: function _parse(data, params) {
-		return parse$4(this, data, params, { callee: _parse });
+		return parse$3(this, data, params, { callee: _parse });
 	},
 	parseAsync: async function _parseAsync(data, params) {
 		return await parseAsync(this, data, params, { callee: _parseAsync });
@@ -6733,11 +6733,11 @@ const packageManagerSchema = _enum(PACKAGE_MANAGERS);
 const LOCKFILE_UPDATE_TOOLS = [
 	"cargo",
 	"go",
-	"uv",
 	"pip",
 	"composer"
 ];
 const UNSUPPORTED_PACKAGE_MANAGERS = {
+	uv: "uv.lock fixes are not supported yet: uv cannot lock without running a Python interpreter, and with one it may run the build backend of the repo. See docs/runners.md.",
 	poetry: "Poetry builds source distributions to read their metadata while it locks, which runs package code, and has no option to turn that off, so Hinomi does not update poetry.lock.",
 	bundler: "Bundler runs the code of Gemfile plugins and of git gems while it locks, has no option to turn that off and cannot pin an exact version, so Hinomi does not update Gemfile.lock."
 };
@@ -13727,10 +13727,6 @@ const NAME_GRAMMARS = {
 		test: isGoModule,
 		what: "a Go module path"
 	},
-	uv: {
-		test: (n) => PYPI_NAME.test(n),
-		what: "a PyPI package name"
-	},
 	pip: {
 		test: (n) => PYPI_NAME.test(n),
 		what: "a PyPI package name"
@@ -13792,6 +13788,7 @@ const NPM_FAMILY = /* @__PURE__ */ new Set([
 ]);
 const stepPackageManagerSchema = packageManagerSchema.exclude([
 	"unknown",
+	"uv",
 	"poetry",
 	"bundler"
 ]);
@@ -14774,7 +14771,7 @@ function nodeRepoFs(root) {
 		},
 		async read(path) {
 			try {
-				return await readFile$1(await contained(path), "utf8");
+				return await readFile(await contained(path), "utf8");
 			} catch (error) {
 				if (error.code === "ENOENT") return null;
 				throw error;
@@ -14785,7 +14782,7 @@ function nodeRepoFs(root) {
 		},
 		async readBytes(path) {
 			try {
-				return await readFile$1(await contained(path));
+				return await readFile(await contained(path));
 			} catch (error) {
 				if (error.code === "ENOENT") return null;
 				throw error;
@@ -15150,7 +15147,6 @@ const DEPENDENCY_FILE_NAMES = [
 	"Cargo.lock",
 	"go.mod",
 	"go.sum",
-	"uv.lock",
 	"requirements.txt",
 	"composer.lock"
 ];
@@ -15999,843 +15995,6 @@ function minutesSince(date, now) {
 	return Math.max(0, Math.ceil((now.getTime() - date.getTime()) / MINUTE));
 }
 
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/error.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-function getLineColFromPtr(string, ptr) {
-	let lines = string.slice(0, ptr).split(/\r?\n/);
-	return [lines.length, lines.pop().length + 1];
-}
-function makeCodeBlock(string, line, column) {
-	let lines = string.split(/\r?\n/);
-	let codeblock = "";
-	let numberLen = (Math.log10(line + 1) | 0) + 1;
-	for (let i = line - 1; i <= line + 1; i++) {
-		let l = lines[i - 1];
-		if (!l) continue;
-		codeblock += i.toString().padEnd(numberLen, " ");
-		codeblock += ":  ";
-		codeblock += l;
-		codeblock += "\n";
-		if (i === line) {
-			codeblock += " ".repeat(numberLen + column + 2);
-			codeblock += "^\n";
-		}
-	}
-	return codeblock;
-}
-var TomlError = class TomlError extends Error {
-	line;
-	column;
-	codeblock;
-	constructor(message, options) {
-		const [line, column] = getLineColFromPtr(options.toml, options.ptr);
-		const codeblock = makeCodeBlock(options.toml, line, column);
-		super(`Invalid TOML document: ${message}\n\n${codeblock}`, options);
-		this.line = line;
-		this.column = column;
-		this.codeblock = codeblock;
-	}
-	static x(message, ctx, ptr) {
-		throw new TomlError(message, {
-			toml: ctx.s,
-			ptr: ptr ?? ctx.p
-		});
-	}
-};
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/primitive.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-function parseString(ctx) {
-	let startPtr = ctx.p;
-	let c = ctx.s.charCodeAt(ctx.p++);
-	let first = c;
-	let isLiteral = c === 39;
-	let isMultiline = c === ctx.s.charCodeAt(ctx.p) && c === ctx.s.charCodeAt(ctx.p + 1);
-	if (isMultiline) {
-		if ((c = ctx.s.charCodeAt(ctx.p += 2)) === 10) ctx.p++;
-		else if (c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10) ctx.p += 2;
-	}
-	let parsed = "";
-	let sliceStart = ctx.p;
-	let state = 0;
-	for (; ctx.p < ctx.s.length; ctx.p++) {
-		c = ctx.s.charCodeAt(ctx.p);
-		if (isMultiline && (c === 10 || c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10)) state = state && 3;
-		else if (c < 32 && c !== 9 || c === 127) TomlError.x("control characters are not allowed in strings", ctx);
-		else if ((!state || state === 3) && c === first && (!isMultiline || ctx.s.charCodeAt(ctx.p + 1) === first && ctx.s.charCodeAt(ctx.p + 2) === first)) {
-			if (isMultiline) {
-				if (ctx.s.charCodeAt(ctx.p + 3) === first) ctx.p++;
-				if (ctx.s.charCodeAt(ctx.p + 3) === first) ctx.p++;
-			}
-			if (!state) {
-				let s = ctx.s.slice(sliceStart, ctx.p);
-				parsed = parsed ? parsed + s : s;
-			}
-			ctx.p += isMultiline ? 3 : 1;
-			return parsed;
-		} else if (!state) {
-			if (!isLiteral && c === 92) {
-				parsed += ctx.s.slice(sliceStart, sliceStart = ctx.p);
-				state = 1;
-			}
-		} else if (state === 1) {
-			if (c === 120 || c === 117 || c === 85) {
-				let errPtr = ctx.p++ - 1;
-				let value = 0;
-				let len = c === 120 ? 2 : c === 117 ? 4 : 8;
-				for (let j = 0; j < len; j++, ctx.p++) {
-					let hex = ctx.s.charCodeAt(ctx.p);
-					let digit = hex >= 48 && hex <= 57 ? hex - 48 : hex >= 65 && hex <= 70 ? hex - 65 + 10 : hex >= 97 && hex <= 102 ? hex - 97 + 10 : -1;
-					if (digit < 0) TomlError.x("invalid non-hex character in unicode escape", ctx);
-					value = value << 4 | digit;
-				}
-				if (value < 0 || value > 1114111 || value >= 55296 && value <= 57343) TomlError.x("invalid unicode escape", ctx, errPtr);
-				parsed += String.fromCodePoint(value);
-				sliceStart = ctx.p--;
-				state = 0;
-			} else if (isMultiline && (c === 32 || c === 9)) state = 2;
-			else {
-				if (c === 98) parsed += "\b";
-				else if (c === 116) parsed += "	";
-				else if (c === 110) parsed += "\n";
-				else if (c === 102) parsed += "\f";
-				else if (c === 114) parsed += "\r";
-				else if (c === 101) parsed += "\x1B";
-				else if (c === 34) parsed += "\"";
-				else if (c === 92) parsed += "\\";
-				else TomlError.x("unrecognised escape sequence", ctx);
-				sliceStart = ctx.p + 1;
-				state = 0;
-			}
-		} else if (c !== 32 && c !== 9) {
-			if (state === 2) TomlError.x("invalid escape: only line-ending whitespace may be escaped", ctx, sliceStart);
-			state = !isLiteral && c === 92 ? 1 : 0;
-			sliceStart = ctx.p;
-		}
-	}
-	TomlError.x("unfinished string", ctx, startPtr);
-}
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/date.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-let DATE_TIME_RE = /^(\d{4}-\d{2}-\d{2})?[Tt ]?(?:(\d{2}):\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|z|[-+]\d{2}:\d{2})?$/i;
-var TomlDate = class TomlDate extends Date {
-	#hasDate = false;
-	#hasTime = false;
-	#offset = null;
-	constructor(date, fasttype, unsafeDelim) {
-		let hasDate = true;
-		let hasTime = true;
-		let offset = "Z";
-		let c;
-		if (typeof date === "string") {
-			if (fasttype) prep: {
-				if (fasttype < 3) {
-					if (+date.slice(11, 13) > 23) {
-						date = "";
-						break prep;
-					}
-					if (fasttype === 2) {
-						offset = null;
-						date += "Z";
-					} else if ((c = date.charCodeAt(date.length - 1)) !== 90 && c !== 122) offset = date.slice(date.length - 6);
-					if (unsafeDelim) date = date.slice(0, 10) + "T" + date.slice(11);
-				} else if (fasttype === 4) date = +date.slice(0, 2) > 23 ? "" : `0000-01-01T${date}Z`;
-				hasDate = fasttype !== 4;
-				hasTime = fasttype !== 3;
-			}
-			else {
-				let match = date.match(DATE_TIME_RE);
-				if (match) {
-					if (!match[1]) {
-						hasDate = false;
-						date = `0000-01-01T${date}`;
-					}
-					hasTime = !!match[2];
-					hasTime && date[10] === " " && (date = date.replace(" ", "T"));
-					if (match[2] && +match[2] > 23) date = "";
-					else {
-						offset = match[3] || null;
-						if (!offset && hasTime) date += "Z";
-					}
-				} else date = "";
-			}
-		}
-		super(date);
-		if (!isNaN(this.getTime())) {
-			this.#hasDate = hasDate;
-			this.#hasTime = hasTime;
-			this.#offset = offset;
-		}
-	}
-	isDateTime() {
-		return this.#hasDate && this.#hasTime;
-	}
-	isLocal() {
-		return !this.#hasDate || !this.#hasTime || !this.#offset;
-	}
-	isDate() {
-		return this.#hasDate && !this.#hasTime;
-	}
-	isTime() {
-		return this.#hasTime && !this.#hasDate;
-	}
-	isValid() {
-		return this.#hasDate || this.#hasTime;
-	}
-	toISOString() {
-		let iso = super.toISOString();
-		if (this.isDate()) return iso.slice(0, 10);
-		if (this.isTime()) return iso.slice(11, 23);
-		if (this.#offset === null) return iso.slice(0, -1);
-		if (this.#offset === "Z" || this.#offset === "z") return iso;
-		let offset = +this.#offset.slice(1, 3) * 60 + +this.#offset.slice(4, 6);
-		offset = this.#offset[0] === "-" ? offset : -offset;
-		return (/* @__PURE__ */ new Date(this.getTime() - offset * 6e4)).toISOString().slice(0, -1) + this.#offset;
-	}
-	static wrapAsOffsetDateTime(jsDate, offset = "Z") {
-		let date = new TomlDate(jsDate);
-		date.#offset = offset;
-		return date;
-	}
-	static wrapAsLocalDateTime(jsDate) {
-		let date = new TomlDate(jsDate);
-		date.#offset = null;
-		return date;
-	}
-	static wrapAsLocalDate(jsDate) {
-		let date = new TomlDate(jsDate);
-		date.#hasTime = false;
-		date.#offset = null;
-		return date;
-	}
-	static wrapAsLocalTime(jsDate) {
-		let date = new TomlDate(jsDate);
-		date.#hasDate = false;
-		date.#offset = null;
-		return date;
-	}
-};
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/extract.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-function isDigit(char, base = 10) {
-	return base === 16 ? char > 47 && char < 58 || char > 64 && char < 71 || char > 96 && char < 103 : char > 47 && char < 48 + base;
-}
-function isEndOfValue(char, delim) {
-	return char === 32 || char === 9 || char === 10 || char === 13 || delim && (char === delim || char === 44) || char === 35;
-}
-function extractValue(ctx, end) {
-	let errPtr = ctx.p;
-	let c = ctx.s.charCodeAt(ctx.p);
-	if (c === 91 || c === 123) {
-		ctx.d-- || TomlError.x("document contains excessively nested structures. aborting.", ctx);
-		let value = c === 91 ? parseArray(ctx) : parseInlineTable(ctx);
-		ctx.d++;
-		return value;
-	}
-	if (c === 34 || c === 39) return parseString(ctx);
-	if (c === 116) {
-		if (ctx.s.charCodeAt(++ctx.p) !== 114 || ctx.s.charCodeAt(++ctx.p) !== 117 || ctx.s.charCodeAt(++ctx.p) !== 101) TomlError.x("invalid value", ctx, errPtr);
-		return ctx.p++, true;
-	}
-	if (c === 102) {
-		if (ctx.s.charCodeAt(++ctx.p) !== 97 || ctx.s.charCodeAt(++ctx.p) !== 108 || ctx.s.charCodeAt(++ctx.p) !== 115 || ctx.s.charCodeAt(++ctx.p) !== 101) TomlError.x("invalid value", ctx, errPtr);
-		return ctx.p++, false;
-	}
-	if (c === 43 || c === 45) return parseNumber(ctx, ctx.p, ctx.s.charCodeAt(++ctx.p), 44 - c, end);
-	if (ctx.s.charCodeAt(ctx.p + 4) === 45 && ctx.s.charCodeAt(ctx.p + 7) === 45) return parseDate(ctx, c, end);
-	if (ctx.s.charCodeAt(ctx.p + 2) === 58) return parseTime(ctx, c, end);
-	return parseNumber(ctx, ctx.p, c, 0, end);
-}
-function parseNumber(ctx, startPtr, startChr, sign, endChr) {
-	let c = startChr;
-	let state = 0;
-	let hasUnderscores = false;
-	if (c === 105) {
-		if (ctx.s.charCodeAt(++ctx.p) !== 110 || ctx.s.charCodeAt(++ctx.p) !== 102) TomlError.x("invalid value", ctx, startPtr);
-		return ctx.p++, (sign || 1) / 0;
-	}
-	if (c === 110) {
-		if (ctx.s.charCodeAt(++ctx.p) !== 97 || ctx.s.charCodeAt(++ctx.p) !== 110) TomlError.x("invalid value", ctx, startPtr);
-		return ctx.p++, NaN;
-	}
-	if (c === 48) {
-		if (++ctx.p >= ctx.s.length || isEndOfValue(c = ctx.s.charCodeAt(ctx.p), endChr)) return ctx.bi === true ? 0n : 0;
-		if (!sign) {
-			if (c === 120) return parseIntegerBaseN(ctx, startPtr, 16, endChr);
-			else if (c === 98) return parseIntegerBaseN(ctx, startPtr, 2, endChr);
-			else if (c === 111) return parseIntegerBaseN(ctx, startPtr, 8, endChr);
-		}
-		if (c === 46) state = 2;
-		else if (c === 101 || c === 69) state = 4;
-		else TomlError.x("illegal leading zero", ctx, startPtr);
-	} else if (!isDigit(c)) TomlError.x("invalid value", ctx, startPtr);
-	while (++ctx.p < ctx.s.length && (c = ctx.s.charCodeAt(ctx.p), !isEndOfValue(c, endChr))) {
-		if (!state) state = 1;
-		if (c === 95) {
-			if (!(state & 1)) TomlError.x("illegal underscore", ctx);
-			state += 11;
-			hasUnderscores = true;
-		} else if (state === 1 && c === 46) state = 2;
-		else if ((state === 1 || state === 3) && (c === 101 || c === 69)) state = 4;
-		else if (state === 4 && (c === 43 || c === 45)) state = 6;
-		else if (!isDigit(c)) TomlError.x(`illegal character in numeric literal`, ctx);
-		else if (state > 9) state -= 11;
-		else if (!(state & 1)) state++;
-	}
-	if (!state) {
-		let val = (startChr - 48) * (sign || 1);
-		return ctx.bi === true ? BigInt(val) : val;
-	}
-	if (!(state & 1)) TomlError.x("unfinished numeric value", ctx, startPtr);
-	let str = ctx.s.slice(startPtr, ctx.p);
-	if (hasUnderscores) str = str.replaceAll("_", "");
-	return state > 1 ? parseFloat(str) : parseInteger(ctx, str, 10, startPtr);
-}
-function parseIntegerBaseN(ctx, startPtr, base, endChr) {
-	let c, underscore = 1;
-	while (++ctx.p < ctx.s.length && (c = ctx.s.charCodeAt(ctx.p), !isEndOfValue(c, endChr))) if (c === 95) {
-		if (underscore & 1) TomlError.x("illegal underscore", ctx);
-		underscore = 3;
-	} else if (!isDigit(c, base)) TomlError.x(`illegal character in numeric literal`, ctx);
-	else if (underscore & 1) underscore--;
-	if (underscore & 1) TomlError.x("unfinished numeric value", ctx);
-	let str = ctx.s.slice(startPtr + 2, ctx.p);
-	if (underscore) str = str.replaceAll("_", "");
-	return parseInteger(ctx, str, base, startPtr);
-}
-function parseInteger(ctx, str, base, startPtr) {
-	if (ctx.bi !== true) int: {
-		let val = parseInt(str, base);
-		if (!Number.isSafeInteger(val)) {
-			if (ctx.bi) break int;
-			TomlError.x("integer value cannot be represented losslessly", ctx, startPtr);
-		}
-		return val;
-	}
-	return base === 10 ? BigInt(str) : BigInt((base === 2 ? "0b" : base === 8 ? "0o" : "0x") + str);
-}
-function parseDate(ctx, c, endChr) {
-	let startPtr = ctx.p++, unsafeSeparator;
-	if (!isDigit(c) || !isDigit(ctx.s.charCodeAt(ctx.p++)) || !isDigit(ctx.s.charCodeAt(ctx.p++)) || !isDigit(ctx.s.charCodeAt(ctx.p++))) return parseNumber(ctx, ctx.p = startPtr, c, 0, endChr);
-	ctx.p += 5;
-	if (!isDigit(ctx.s.charCodeAt(ctx.p++))) TomlError.x("invalid date-time: date part is malformed", ctx, startPtr);
-	if (ctx.p >= ctx.s.length || ((c = ctx.s.charCodeAt(ctx.p)) !== 32 || (unsafeSeparator = true, !isDigit(ctx.s.charCodeAt(ctx.p + 1)))) && c !== 84 && c !== 116) return readDate(ctx, ctx.s.slice(startPtr, ctx.p), 3, false, startPtr);
-	if (ctx.s.charCodeAt(ctx.p += 3) !== 58) TomlError.x("invalid date-time: time part is malformed", ctx, startPtr);
-	if (ctx.s.charCodeAt(ctx.p += 3) === 58) ctx.p += 3;
-	if (ctx.s.charCodeAt(ctx.p) === 46) while (isDigit(ctx.s.charCodeAt(++ctx.p)));
-	if (c = ctx.s.charCodeAt(ctx.p)) {
-		if (c === 90 || c === 122) return readDate(ctx, ctx.s.slice(startPtr, ++ctx.p), 1, unsafeSeparator, startPtr, "[+00:00]");
-		if (c === 43 || c === 45) return readDate(ctx, ctx.s.slice(startPtr, ctx.p += 6), 1, unsafeSeparator, startPtr, !ctx.ld && "[" + ctx.s.slice(ctx.p - 6, ctx.p) + "]");
-	}
-	return readDate(ctx, ctx.s.slice(startPtr, ctx.p), 2, unsafeSeparator, startPtr);
-}
-function parseTime(ctx, c, endChr) {
-	let start = ctx.p;
-	if (!isDigit(c) || !isDigit(ctx.s.charCodeAt(++ctx.p))) return parseNumber(ctx, --ctx.p, c, 0, endChr);
-	if (ctx.s.charCodeAt(ctx.p += 4) === 58) ctx.p += 3;
-	if (ctx.s.charCodeAt(ctx.p) === 46) while (isDigit(ctx.s.charCodeAt(++ctx.p)));
-	return readDate(ctx, ctx.s.slice(start, ctx.p), 4, false, start);
-}
-function readDate(ctx, str, type, unsafeDelim, errPtr, temporalSuffix) {
-	if (ctx.ld) {
-		let date = new TomlDate(str, type, unsafeDelim);
-		if (!date.isValid()) TomlError.x("invalid date", ctx, errPtr);
-		return date;
-	}
-	try {
-		if (temporalSuffix) str += temporalSuffix;
-		switch (type) {
-			case 1: return Temporal.ZonedDateTime.from(str);
-			case 2: return Temporal.PlainDateTime.from(str);
-			case 3: return Temporal.PlainDate.from(str);
-			case 4: return Temporal.PlainTime.from(str);
-		}
-	} catch (e) {
-		TomlError.x(e instanceof Error ? e.message : "" + e, ctx, errPtr);
-	}
-}
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/util.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-function skipComment(ctx) {
-	for (; ctx.p < ctx.s.length; ctx.p++) {
-		let c = ctx.s.charCodeAt(ctx.p);
-		if (c === 10) break;
-		if (c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10) {
-			ctx.p++;
-			break;
-		}
-		if (c < 32 && c !== 9 || c === 127) TomlError.x("control characters are not allowed in comments", ctx);
-	}
-}
-function skipVoid(ctx, banNewLines, banComments) {
-	let c;
-	while (ctx.p < ctx.s.length) {
-		while (ctx.p < ctx.s.length && ((c = ctx.s.charCodeAt(ctx.p)) === 32 || c === 9 || !banNewLines && (c === 10 || c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10))) ctx.p++;
-		if (banComments || c !== 35) break;
-		skipComment(ctx);
-	}
-}
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/struct.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-function parseKey(ctx, end = 61) {
-	let startPtr;
-	let state = 0;
-	let parsed = [];
-	let sliceStart;
-	let c = ctx.s.charCodeAt(startPtr = ctx.p);
-	do
-		if (c === end) {
-			if (!state) TomlError.x("unexpected end of key", ctx);
-			if (state === 1) parsed.push(ctx.s.slice(sliceStart, ctx.p));
-			return ctx.p++, parsed;
-		} else if (c === 46) {
-			if (!state) TomlError.x("illegal empty bare key", ctx);
-			if (state === 1) parsed.push(ctx.s.slice(sliceStart, ctx.p));
-			state = 0;
-		} else if (!state && (c === 34 || c === 39)) {
-			if (c === ctx.s.charCodeAt(ctx.p + 1) && c === ctx.s.charCodeAt(ctx.p + 2)) TomlError.x("illegal quoted key: multiline strings are not allowed", ctx);
-			parsed.push(parseString(ctx));
-			state = 2;
-			ctx.p--;
-		} else if (c === 32 || c === 9) {
-			if (state === 1) {
-				parsed.push(ctx.s.slice(sliceStart, ctx.p));
-				state = 2;
-			}
-		} else if (state === 2 || c < 48 && c !== 45 || c > 57 && c < 65 || c > 90 && c < 97 && c !== 95 || c > 122) TomlError.x("illegal character in key", ctx);
-		else if (!state) {
-			state = 1;
-			sliceStart = ctx.p;
-		}
-	while (c = ctx.s.charCodeAt(++ctx.p));
-	TomlError.x("incomplete key-value: cannot find end of key", ctx, startPtr);
-}
-function parseInlineTable(ctx) {
-	let startPtr = ctx.p++;
-	let res = Object.create(null);
-	let seen = /* @__PURE__ */ new Set();
-	let c;
-	while (ctx.p < ctx.s.length) {
-		skipVoid(ctx);
-		if ((c = ctx.s.charCodeAt(ctx.p)) === 125) {
-			ctx.p++;
-			return res;
-		}
-		let k;
-		let t = res;
-		let hasOwn = false;
-		let errPtr = ctx.p;
-		let key = parseKey(ctx);
-		for (let i = 0; i < key.length; i++) {
-			if (i) t = hasOwn ? t[k] : t[k] = Object.create(null);
-			k = key[i];
-			if ((hasOwn = Object.hasOwn(t, k)) && (typeof t[k] !== "object" || seen.has(t[k]))) TomlError.x("trying to redefine an already defined value", ctx, errPtr);
-			let unsafe = k === "__proto__";
-			if (ctx.uk && (unsafe || k === "constructor")) {
-				t = ctx.uk !== 1 && TomlError.x("document contains an unsafe property", ctx, errPtr);
-				break;
-			}
-			if (!hasOwn && unsafe) Object.defineProperty(t, k, {
-				enumerable: true,
-				configurable: true,
-				writable: true
-			});
-		}
-		if (hasOwn) TomlError.x("trying to redefine an already defined value", ctx, errPtr);
-		skipVoid(ctx, true, true);
-		let value = extractValue(ctx, 125);
-		if (t && typeof (t[k] = value) === "object") seen.add(value);
-		skipVoid(ctx);
-		if ((c = ctx.s.charCodeAt(ctx.p++)) === 125) return res;
-		if (c !== 44) TomlError.x("expected comma or end of structure", ctx, ctx.p - 1);
-	}
-	TomlError.x("unfinished table", ctx, startPtr);
-}
-function parseArray(ctx) {
-	let startPtr = ctx.p++;
-	let res = [];
-	let c;
-	while (ctx.p < ctx.s.length) {
-		skipVoid(ctx);
-		if ((c = ctx.s.charCodeAt(ctx.p)) === 93) {
-			ctx.p++;
-			return res;
-		}
-		res.push(extractValue(ctx, 93));
-		skipVoid(ctx);
-		if ((c = ctx.s.charCodeAt(ctx.p++)) === 93) return res;
-		if (c !== 44) TomlError.x("expected comma or end of structure", ctx, ctx.p - 1);
-	}
-	TomlError.x("unfinished array", ctx, startPtr);
-}
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/parse.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-function peekTable(ctx, key, table, meta, type) {
-	let t = table;
-	let m = meta;
-	let k;
-	let hasOwn = false;
-	let state;
-	for (let i = 0; i < key.length; i++) {
-		if (i) {
-			t = hasOwn ? t[k] : t[k] = Object.create(null);
-			m = (state = m[k]).c;
-			if (type === 0 && (state.t === 1 || state.t === 2)) return null;
-			if (state.t === 2) {
-				let l = t.length - 1;
-				t = t[l];
-				m = m[l].c;
-			}
-		}
-		k = key[i];
-		if ((hasOwn = Object.hasOwn(t, k)) && m[k]?.t === 0 && m[k]?.d) return null;
-		if (!hasOwn) {
-			let unsafe = k === "__proto__";
-			if (ctx.uk && (unsafe || k === "constructor")) return false;
-			if (unsafe) {
-				Object.defineProperty(t, k, {
-					enumerable: true,
-					configurable: true,
-					writable: true
-				});
-				Object.defineProperty(m, k, {
-					enumerable: true,
-					configurable: true,
-					writable: true
-				});
-			}
-			m[k] = {
-				t: i < key.length - 1 && type === 2 ? 3 : type,
-				d: false,
-				i: 0,
-				c: Object.create(null)
-			};
-		}
-	}
-	state = m[k];
-	if (state.t !== type && !(type === 1 && state.t === 3)) return null;
-	if (type === 2) {
-		if (!state.d) {
-			state.d = true;
-			t[k] = [];
-		}
-		t[k].push(t = Object.create(null));
-		state.c[state.i++] = state = {
-			t: 1,
-			d: false,
-			i: 0,
-			c: Object.create(null)
-		};
-	}
-	if (state.d) return null;
-	state.d = true;
-	if (type === 1) t = hasOwn ? t[k] : t[k] = Object.create(null);
-	else if (type === 0 && hasOwn) return null;
-	return [
-		k,
-		t,
-		state.c
-	];
-}
-function validateTablePeek(ctx, peek, ptr) {
-	if (peek === null || ctx.uk === 2) TomlError.x(peek === null ? "trying to redefine an already defined table or value" : "document contains an unsafe property", ctx, ptr);
-}
-function parse$2(toml, options = {}) {
-	let ctx = {
-		s: toml,
-		p: 0,
-		d: options.maxDepth ?? 1e3,
-		bi: options.integersAsBigInt ?? false,
-		ld: options.useLegacyDate ?? true,
-		uk: options.unsafeKeyBehaviour === "throw" ? 2 : options.unsafeKeyBehaviour === "drop" ? 1 : 0
-	};
-	let res = Object.create(null);
-	let meta = Object.create(null);
-	let tmp;
-	let skipping = false;
-	let tbl = res;
-	let m = meta;
-	if (toml.charCodeAt(0) === 65279) ctx.p++;
-	skipVoid(ctx);
-	while (ctx.p < toml.length) {
-		if (toml.charCodeAt(ctx.p) === 91) {
-			let isTableArray = toml.charCodeAt(++ctx.p) === 91;
-			tmp = ctx.p += +isTableArray;
-			skipping = false;
-			let k = parseKey(ctx, 93);
-			if (isTableArray) {
-				if (toml.charCodeAt(ctx.p) !== 93) TomlError.x("expected end of table array declaration", ctx);
-				ctx.p++;
-			}
-			let p = peekTable(ctx, k, res, meta, isTableArray ? 2 : 1);
-			if (!p) {
-				validateTablePeek(ctx, p, tmp);
-				skipping = true;
-			} else {
-				m = p[2];
-				tbl = p[1];
-			}
-		} else {
-			tmp = ctx.p;
-			let p = peekTable(ctx, parseKey(ctx), tbl, m, 0);
-			if (!p && !skipping) validateTablePeek(ctx, p, tmp);
-			skipVoid(ctx, true, true);
-			let v = extractValue(ctx, void 0);
-			if (p && !skipping) p[1][p[0]] = v;
-		}
-		skipVoid(ctx, true);
-		if (ctx.p < toml.length && (tmp = toml.charCodeAt(ctx.p)) !== 10 && (tmp !== 13 || toml.charCodeAt(ctx.p + 1) !== 10)) TomlError.x("each key-value declaration must be followed by an end-of-line", ctx);
-		skipVoid(ctx);
-	}
-	return res;
-}
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/stringify.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-let HAS_WELLFORMED = !!"".isWellFormed;
-
-// ../../node_modules/.pnpm/smol-toml@1.9.1/node_modules/smol-toml/dist/index.js
-/*!
-* Copyright (c) Squirrel Chat et al., All rights reserved.
-* SPDX-License-Identifier: BSD-3-Clause
-*
-* Redistribution and use in source and binary forms, with or without
-* modification, are permitted provided that the following conditions are met:
-*
-* 1. Redistributions of source code must retain the above copyright notice, this
-*    list of conditions and the following disclaimer.
-* 2. Redistributions in binary form must reproduce the above copyright notice,
-*    this list of conditions and the following disclaimer in the
-*    documentation and/or other materials provided with the distribution.
-* 3. Neither the name of the copyright holder nor the names of its contributors
-*    may be used to endorse or promote products derived from this software without
-*    specific prior written permission.
-*
-* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-* ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-* WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-
 // src/toml.ts
 const BARE_KEY = /[A-Za-z0-9_-]/;
 const WHITESPACE = /* @__PURE__ */ new Set([" ", "	"]);
@@ -17040,35 +16199,6 @@ function scalarValue(text, entry) {
 	if (raw === "true") return true;
 	if (raw === "false") return false;
 	return decodeString(raw);
-}
-var TomlOther = class {
-	raw;
-	constructor(raw) {
-		this.raw = raw;
-	}
-};
-const isTomlTable = (value) => value instanceof Map;
-function fromParsed(value) {
-	if (typeof value === "string" || typeof value === "boolean") return value;
-	if (Array.isArray(value)) return value.map(fromParsed);
-	if (typeof value === "object" && value !== null && !(value instanceof TomlDate)) {
-		const table = /* @__PURE__ */ new Map();
-		for (const key of Object.keys(value)) table.set(key, fromParsed(value[key]));
-		return table;
-	}
-	return new TomlOther(String(value));
-}
-function tomlDocument(text) {
-	let parsed;
-	try {
-		parsed = parse$2(text);
-	} catch (error) {
-		const message = error instanceof Error ? error.message.split("\n")[0] ?? "" : "";
-		throw new FixRunnerError(`TOML: ${message}`, { cause: error });
-	}
-	const doc = fromParsed(parsed);
-	if (!isTomlTable(doc)) throw new FixRunnerError("TOML: the document is not a table");
-	return doc;
 }
 
 // src/appliers/cargo.ts
@@ -17777,7 +16907,7 @@ async function onlyPackagist(ctx) {
 		return false;
 	}
 }
-async function lockedPackages$1(ctx, name) {
+async function lockedPackages(ctx, name) {
 	const text = await ctx.fs.read(ctx.lockfile);
 	if (text === null) return [];
 	try {
@@ -17822,7 +16952,7 @@ function repositoryProblem(data) {
 	}
 	return null;
 }
-async function checkStep$2(ctx, step) {
+async function checkStep$1(ctx, step) {
 	const { apply } = step;
 	if (apply.type !== "lockfile_update" || apply.tool !== "composer") return {
 		status: "failed",
@@ -17858,16 +16988,16 @@ const composerApplier = {
 	},
 	versionLine: (lines) => lines.find((line) => line.startsWith("Composer version")),
 	async resolvedVersions(ctx, name) {
-		return [...new Set((await lockedPackages$1(ctx, name)).map((pkg) => pkg.version))];
+		return [...new Set((await lockedPackages(ctx, name)).map((pkg) => pkg.version))];
 	},
 	releaseAgeGate: () => Promise.resolve(null),
 	async publishedAt(ctx, name, version) {
-		const locked = await lockedPackages$1(ctx, name);
+		const locked = await lockedPackages(ctx, name);
 		if (locked.length === 0 || !locked.every((pkg) => pkg.fromPackagist)) return null;
 		if (!await onlyPackagist(ctx)) return null;
 		return ctx.publishTimes.publishedAt(name.toLowerCase(), version, PACKAGIST_API);
 	},
-	applyStep: checkStep$2,
+	applyStep: checkStep$1,
 	lockfileInstall(ctx, { steps }) {
 		return composerUpdateCommand(steps, rootVersionOf(composerJsonOf(ctx.fs, ctx.root))) ?? [];
 	},
@@ -17946,7 +17076,7 @@ function goGetCommand(steps) {
 	const targets = steps.flatMap(({ apply }) => apply.type === "lockfile_update" ? [`${apply.packageName}@v${apply.to}`] : []);
 	return targets.length === 0 ? null : goCommand(["get", ...targets]);
 }
-async function checkStep$1(ctx, step) {
+async function checkStep(ctx, step) {
 	const { apply } = step;
 	if (apply.type !== "lockfile_update" || apply.tool !== "go") return {
 		status: "failed",
@@ -17975,7 +17105,7 @@ const goApplier = {
 	publishedAt(ctx, modulePath, version) {
 		return ctx.publishTimes.publishedAt(modulePath, version, GO_PROXY);
 	},
-	applyStep: checkStep$1,
+	applyStep: checkStep,
 	lockfileInstall(_ctx, { steps }) {
 		const command = goGetCommand(steps);
 		return command === null ? [] : command;
@@ -18114,426 +17244,9 @@ const npmApplier = {
 	}
 };
 
-// src/appliers/uv-project.ts
-const MAX_FILES = 200;
-function refuse$1(problem) {
-	throw new FixRunnerError(problem);
-}
-function stringArray(value, what) {
-	if (!Array.isArray(value)) return refuse$1(`${what} is not a list`);
-	return value.map((item) => typeof item === "string" ? item : refuse$1(`${what} is not a list of strings`));
-}
-function tableOf(table, key, what) {
-	const value = table.get(key);
-	if (value === void 0) return /* @__PURE__ */ new Map();
-	return isTomlTable(value) ? value : refuse$1(`${what} is not a table`);
-}
-function isDirectUrlRequirement(requirement) {
-	return /^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*(?:\[[^\]]*\])?\s*@/.test(requirement);
-}
-const UV_REQUIREMENT_SETTINGS = [
-	"dev-dependencies",
-	"override-dependencies",
-	"constraint-dependencies",
-	"build-constraint-dependencies"
-];
-function requirementsOf(file) {
-	const out = [];
-	for (const key of UV_REQUIREMENT_SETTINGS) {
-		const value = file.uv.get(key);
-		if (value !== void 0) out.push(...stringArray(value, `${file.path} ${key}`));
-	}
-	if (file.role !== "project") return out;
-	const project = file.doc.get("project");
-	if (isTomlTable(project)) {
-		const deps = project.get("dependencies");
-		if (deps !== void 0) out.push(...stringArray(deps, `${file.path} project.dependencies`));
-		const optional = tableOf(project, "optional-dependencies", `${file.path} optional-dependencies`);
-		for (const [extra, list] of optional) out.push(...stringArray(list, `${file.path} optional-dependencies.${extra}`));
-	}
-	for (const [group, list] of tableOf(file.doc, "dependency-groups", `${file.path} dependency-groups`)) {
-		if (!Array.isArray(list)) refuse$1(`${file.path} dependency-groups.${group} is not a list`);
-		for (const item of list) if (typeof item === "string") out.push(item);
-		else if (!isTomlTable(item) || item.size !== 1 || typeof item.get("include-group") !== "string") refuse$1(`${file.path} dependency-groups.${group} has an entry Hinomi cannot read`);
-	}
-	return out;
-}
-const SOURCE_KEYS = /* @__PURE__ */ new Set([
-	"path",
-	"editable",
-	"package",
-	"git",
-	"url",
-	"index",
-	"workspace",
-	"marker",
-	"extra",
-	"group",
-	"branch",
-	"tag",
-	"rev",
-	"subdirectory",
-	"lfs"
-]);
-function sourcesOf(file) {
-	const out = [];
-	for (const [name, value] of tableOf(file.uv, "sources", `${file.path} tool.uv.sources`)) {
-		const sources = (Array.isArray(value) ? value : [value]).map((source) => {
-			if (!isTomlTable(source) || [...source.keys()].some((key) => !SOURCE_KEYS.has(key))) return refuse$1(`${file.path} has a source for ${name} Hinomi cannot read`);
-			return source;
-		});
-		out.push({
-			name,
-			sources
-		});
-	}
-	return out;
-}
-function dynamicProblem(file, virtualAllowed) {
-	const project = file.doc.get("project");
-	if (project === void 0) return virtualAllowed ? null : `${file.path} has no [project] table, so uv would build it`;
-	if (!isTomlTable(project)) return `${file.path} has a project key Hinomi cannot read`;
-	const dynamic = project.get("dynamic");
-	if (dynamic !== void 0 && !(Array.isArray(dynamic) && dynamic.length === 0)) return `${file.path} declares dynamic metadata, which uv gets by running its build backend`;
-	for (const name of ["name", "version"]) if (typeof project.get(name) !== "string") return `${file.path} has no static project ${name}, which uv gets by running its build backend`;
-	return null;
-}
-function memberDirectory(fs, dir) {
-	const full = fs.absolute(dir);
-	let real;
-	try {
-		if (!statSync(full).isDirectory()) return false;
-		real = realpathSync(full);
-	} catch {
-		return false;
-	}
-	const rel = relative(realpathSync(fs.root), real);
-	if (rel.startsWith("..") || isAbsolute(rel)) refuse$1(`${dir} is a symlink that leaves the repo, and uv would follow it`);
-	return true;
-}
-function expandMembers(fs, root, pattern) {
-	if (!/^[A-Za-z0-9._*/-]+$/.test(pattern) || pattern.includes("**")) return null;
-	let dirs = [root];
-	for (const segment of pattern.split("/").filter((part) => part !== "" && part !== ".")) {
-		if (segment === "..") return null;
-		if (!segment.includes("*")) {
-			dirs = dirs.map((dir) => repoJoin(dir, segment));
-			continue;
-		}
-		const match = new RegExp(`^${segment.replace(/[.]/g, "\\.").replace(/\*/g, "[^/]*")}$`);
-		dirs = dirs.flatMap((dir) => {
-			let names;
-			try {
-				names = readdirSync(fs.absolute(dir));
-			} catch {
-				return [];
-			}
-			return names.filter((name) => match.test(name)).map((name) => repoJoin(dir, name)).filter((member) => memberDirectory(fs, member));
-		});
-	}
-	return dirs;
-}
-async function readFile(fs, path, role) {
-	let text;
-	try {
-		text = await fs.read(path);
-	} catch (error) {
-		refuse$1(`${path} could not be read (${(error instanceof Error ? error.message : String(error)).slice(0, 120)})`);
-	}
-	if (text === null) return null;
-	let doc;
-	try {
-		doc = tomlDocument(text);
-	} catch {
-		refuse$1(`${path} could not be read`);
-	}
-	const uv = path.endsWith("uv.toml") ? doc : tableOf(tableOf(doc, "tool", `${path} tool`), "uv", `${path} tool.uv`);
-	return {
-		path,
-		doc,
-		uv,
-		role
-	};
-}
-function checkRequirements(file) {
-	const url = requirementsOf(file).find(isDirectUrlRequirement);
-	if (url) refuse$1(`${file.path} requires a direct URL (${url.slice(0, 80)}), which uv would build`);
-}
-function workspaceOf(file) {
-	return file.uv.has("workspace") ? tableOf(file.uv, "workspace", `${file.path} workspace`) : null;
-}
-async function walk(fs, root) {
-	const files = [];
-	const checked = /* @__PURE__ */ new Map();
-	const add = (file) => {
-		files.push(file);
-		if (files.length > MAX_FILES) refuse$1(`more than ${MAX_FILES} configuration files`);
-	};
-	const queue = [{
-		path: repoJoin(root, "pyproject.toml"),
-		virtualAllowed: true,
-		members: true
-	}];
-	for (let dir = root;; dir = repoDirname(dir)) {
-		const config = await readFile(fs, repoJoin(dir, "uv.toml"), "config");
-		if (config) {
-			checkRequirements(config);
-			add(config);
-		}
-		if (dir !== root) {
-			const path = repoJoin(dir, "pyproject.toml");
-			const parent = await readFile(fs, path, "config");
-			if (parent && workspaceOf(parent)) queue.push({
-				path,
-				virtualAllowed: true,
-				members: true
-			});
-			else if (parent) {
-				checkRequirements(parent);
-				sourcesOf(parent);
-				add(parent);
-			}
-		}
-		if (dir === ".") break;
-	}
-	while (queue.length > 0) {
-		const next = queue.shift();
-		if (!next) continue;
-		const before = checked.get(next.path);
-		if (before && (before.strict || next.virtualAllowed) && (before.members || !next.members)) continue;
-		checked.set(next.path, {
-			strict: (before?.strict ?? false) || !next.virtualAllowed,
-			members: (before?.members ?? false) || next.members
-		});
-		const file = await readFile(fs, next.path, "project");
-		if (!file) refuse$1(`${repoDirname(next.path)} has no pyproject.toml, so uv would build it`);
-		const project = file;
-		const problem = dynamicProblem(project, next.virtualAllowed);
-		if (problem) refuse$1(problem);
-		checkRequirements(project);
-		add(project);
-		const dir = repoDirname(next.path);
-		for (const { name, sources } of sourcesOf(project)) for (const source of sources) {
-			if (source.has("git") || source.has("url")) refuse$1(`${next.path} takes ${name} from a git or URL source, which uv would build`);
-			const target = source.get("path");
-			if (target === void 0) {
-				if (source.has("index") || source.get("workspace") === true) continue;
-				refuse$1(`${next.path} has a source for ${name} Hinomi cannot read`);
-			}
-			if (typeof target !== "string") refuse$1(`${next.path} has a source path for ${name} Hinomi cannot read`);
-			const joined = posix.normalize(posix.join(dir, target));
-			if (posix.isAbsolute(target) || joined === ".." || joined.startsWith("../")) refuse$1(`${next.path} takes ${name} from a path outside the repo`);
-			if (joined.endsWith(".whl")) continue;
-			if (/\.(?:tar\.gz|tgz|zip|tar\.bz2|tar\.xz)$/.test(joined)) refuse$1(`${next.path} takes ${name} from a source archive, which uv would build`);
-			queue.push({
-				path: repoJoin(joined, "pyproject.toml"),
-				virtualAllowed: false,
-				members: false
-			});
-		}
-		const workspace = workspaceOf(project);
-		if (next.members && workspace) {
-			const globs = (key) => {
-				const value = workspace.get(key);
-				return value === void 0 ? [] : stringArray(value, `${next.path} workspace ${key}`);
-			};
-			const excluded = /* @__PURE__ */ new Set();
-			for (const pattern of globs("exclude")) {
-				const dirs = expandMembers(fs, dir, pattern);
-				if (dirs === null) refuse$1(`${next.path} has a workspace exclude Hinomi does not expand`);
-				for (const member of dirs) excluded.add(member);
-			}
-			for (const pattern of globs("members")) {
-				const dirs = expandMembers(fs, dir, pattern);
-				if (dirs === null) refuse$1(`${next.path} has a workspace member glob Hinomi does not expand`);
-				for (const member of dirs) {
-					if (excluded.has(member) || !await fs.exists(repoJoin(member, "pyproject.toml"))) continue;
-					queue.push({
-						path: repoJoin(member, "pyproject.toml"),
-						virtualAllowed: false,
-						members: false
-					});
-				}
-			}
-		}
-	}
-	return files;
-}
-async function readUvProject(fs, root) {
-	try {
-		return {
-			ok: true,
-			files: await walk(fs, root)
-		};
-	} catch (error) {
-		if (error instanceof FixRunnerError) return {
-			ok: false,
-			problem: error.message
-		};
-		throw error;
-	}
-}
-
-// src/appliers/uv.ts
-const normalizePypiName = (name) => name.toLowerCase().replace(/[-_.]+/g, "-");
-const PYPI_INDEXES = /* @__PURE__ */ new Set(["https://pypi.org/simple", "https://pypi.org/simple/"]);
-function uvLockPackages(text) {
-	const packages = tomlDocument(text).get("package");
-	if (!Array.isArray(packages)) return [];
-	return packages.flatMap((block) => {
-		if (!isTomlTable(block)) return [];
-		const name = block.get("name");
-		const version = block.get("version");
-		if (typeof name !== "string" || typeof version !== "string") return [];
-		const source = block.get("source");
-		const registry = isTomlTable(source) ? source.get("registry") : void 0;
-		return [{
-			name: normalizePypiName(name),
-			version,
-			registry: typeof registry === "string" ? registry : null
-		}];
-	});
-}
-async function lockedPackages(ctx, name) {
-	const text = await ctx.fs.read(ctx.lockfile);
-	if (text === null) return [];
-	try {
-		const wanted = normalizePypiName(name);
-		return uvLockPackages(text).filter((pkg) => pkg.name === wanted);
-	} catch {
-		return [];
-	}
-}
-function insideCheckout(checkout, path) {
-	try {
-		const rel = relative(realpathSync(checkout), realpathSync(path));
-		return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
-	} catch {
-		return true;
-	}
-}
-function runnerPython(checkout, path) {
-	for (const dir of path.split(delimiter)) {
-		if (!isAbsolute(dir)) continue;
-		const candidate = join(dir, "python3");
-		try {
-			accessSync(candidate, constants.X_OK);
-		} catch {
-			continue;
-		}
-		if (!insideCheckout(checkout, candidate)) return candidate;
-	}
-	return null;
-}
-let scratch = null;
-function uvScratch() {
-	scratch ??= mkdtempSync(join(tmpdir(), "hinomi-uv-"));
-	return scratch;
-}
-function uvEnv(checkout, python) {
-	const dir = uvScratch();
-	return {
-		UV_PYTHON: python ?? join(dir, "no-python3-on-path"),
-		UV_PYTHON_DOWNLOADS: "never",
-		UV_PROJECT_ENVIRONMENT: join(dir, "venv"),
-		UV_CACHE_DIR: join(dir, "cache"),
-		UV_KEYRING_PROVIDER: "disabled",
-		UV_NO_PROGRESS: "1"
-	};
-}
-function uvLockCommand(steps, env = {}) {
-	const upgrades = steps.flatMap(({ apply }) => apply.type === "lockfile_update" ? ["--upgrade-package", `${apply.packageName}==${apply.to}`] : []);
-	if (upgrades.length === 0) return null;
-	return {
-		file: "uv",
-		args: [
-			"lock",
-			"--no-build",
-			...upgrades
-		],
-		env
-	};
-}
-const UV_INDEX_SETTINGS = [
-	"index-url",
-	"default-index",
-	"extra-index-url",
-	"find-links",
-	"no-index"
-];
-function otherIndex({ uv }) {
-	if (UV_INDEX_SETTINGS.some((key) => uv.has(key))) return true;
-	const indexes = uv.get("index");
-	if (indexes === void 0) return false;
-	if (!Array.isArray(indexes)) return true;
-	return indexes.some((index) => {
-		if (!isTomlTable(index)) return true;
-		if (index.get("explicit") === true) return false;
-		const url = index.get("url");
-		return typeof url !== "string" || !PYPI_INDEXES.has(url);
-	});
-}
-async function sourceIsPypi(fs, root, name) {
-	const project = await readUvProject(fs, root);
-	if (!project.ok) return false;
-	const wanted = normalizePypiName(name);
-	return !project.files.some((file) => file.path.endsWith("uv.toml") || otherIndex(file) || sourcesOf(file).some((source) => normalizePypiName(source.name) === wanted));
-}
-async function checkStep(ctx, step) {
-	const { apply } = step;
-	if (apply.type !== "lockfile_update" || apply.tool !== "uv") return {
-		status: "failed",
-		reason: "edit_failed",
-		detail: `${apply.type} is not a uv lock update`
-	};
-	const project = await readUvProject(ctx.fs, ctx.root);
-	if (!project.ok) return {
-		status: "skipped",
-		reason: "manual_specifier",
-		detail: `Not locked by Hinomi: ${project.problem}`.slice(0, 500)
-	};
-	return {
-		status: "edited",
-		files: []
-	};
-}
-const uvApplier = {
-	packageManager: "uv",
-	lockfiles: ["uv.lock"],
-	versionCommand: {
-		file: "uv",
-		args: ["--version"]
-	},
-	async resolvedVersions(ctx, name) {
-		return [...new Set((await lockedPackages(ctx, name)).map((pkg) => pkg.version))];
-	},
-	releaseAgeGate: () => Promise.resolve(null),
-	async publishedAt(ctx, name, version) {
-		const locked = await lockedPackages(ctx, name);
-		if (locked.length === 0 || !locked.every((pkg) => PYPI_INDEXES.has(pkg.registry ?? ""))) return null;
-		if (!await sourceIsPypi(ctx.fs, ctx.root, name)) return null;
-		return ctx.publishTimes.publishedAt(normalizePypiName(name), version, PYPI_API);
-	},
-	applyStep: checkStep,
-	lockfileInstall(ctx, { steps }) {
-		return uvLockCommand(steps, uvEnv(ctx.fs.root, runnerPython(ctx.fs.root, ctx.searchPath ?? ""))) ?? [];
-	},
-	fullInstall(ctx) {
-		return {
-			file: "uv",
-			args: [
-				"lock",
-				"--check",
-				"--no-build"
-			],
-			env: uvEnv(ctx.fs.root, runnerPython(ctx.fs.root, ctx.searchPath ?? ""))
-		};
-	},
-	checks: () => Promise.resolve([])
-};
-
 // src/appliers/pip.ts
 const PIN = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==(?!=)\s*([^\s;#\\]+)/;
+const normalizePypiName = (name) => name.toLowerCase().replace(/[-_.]+/g, "-");
 const PYPI_SIMPLE = /* @__PURE__ */ new Set(["https://pypi.org/simple", "https://pypi.org/simple/"]);
 const MAX_INCLUDED_FILES = 20;
 function logicalLines(text) {
@@ -18873,7 +17586,6 @@ const KNOWN_LOCKFILES = [
 	["bun.lockb", "bun"],
 	["Cargo.lock", "cargo"],
 	["go.mod", "go"],
-	["uv.lock", "uv"],
 	["requirements.txt", "pip"],
 	["composer.lock", "composer"]
 ];
@@ -18884,7 +17596,6 @@ const FAMILIES = {
 	bun: "node",
 	cargo: "cargo",
 	go: "go",
-	uv: "python",
 	pip: "python",
 	composer: "composer"
 };
@@ -19191,7 +17902,6 @@ const APPLIERS = /* @__PURE__ */ new Map([
 	["bun", bunApplier],
 	["cargo", cargoApplier],
 	["go", goApplier],
-	["uv", uvApplier],
 	["pip", pipApplier],
 	["composer", composerApplier]
 ]);
@@ -19233,7 +17943,6 @@ const nodeCompressor = {
 // src/toolchain.ts
 const DEFAULT_PNPM_VERSION = "10";
 const DEFAULT_BUN_VERSION = "latest";
-const DEFAULT_UV_VERSION = "0.13.2";
 const COMPOSER_VERSION = "2.11.1";
 const NODE_FAMILY = [
 	"npm",
@@ -19309,7 +18018,6 @@ async function planToolchains(fs, projects) {
 		bun,
 		rust: cargoProject ? { root: cargoProject.root } : null,
 		go: goProject ? { versionFile: repoJoin(goProject.root, "go.mod") } : null,
-		uv: firstOf("uv") ? { version: DEFAULT_UV_VERSION } : null,
 		php: composerProject ? {
 			version: await findPhpVersion(fs, composerProject.root),
 			composer: COMPOSER_VERSION
@@ -19332,8 +18040,6 @@ function toolchainOutputs(toolchains) {
 		rust_root: toolchains.rust?.root ?? "",
 		setup_go: String(toolchains.go !== null),
 		go_version_file: toolchains.go?.versionFile ?? "",
-		setup_uv: String(toolchains.uv !== null),
-		uv_version: toolchains.uv?.version ?? "",
 		setup_php: String(toolchains.php !== null),
 		php_version: toolchains.php?.version ?? "",
 		composer_version: toolchains.php?.composer ?? ""
@@ -19496,8 +18202,7 @@ var ApplyRun = class {
 			version: version.code === 0 ? versionLine(applier, version.output) : null,
 			publishTimes,
 			exec,
-			now: this.now,
-			searchPath: this.deps.searchPath
+			now: this.now
 		};
 		log.info("project", {
 			lockfile: project.lockfile,
@@ -20213,7 +18918,7 @@ async function publishPatch(options) {
 // src/main.ts
 const OUTPUT_DIR = ".hinomi";
 async function readResult(dir) {
-	const text = await readFile$1(join(dir, RESULT_FILE), "utf8").catch(() => null);
+	const text = await readFile(join(dir, RESULT_FILE), "utf8").catch(() => null);
 	if (text === null) throw new FixRunnerError(`No ${RESULT_FILE} in ${dir}`);
 	try {
 		return parseFixResult(JSON.parse(text));
@@ -20277,7 +18982,7 @@ async function main(io) {
 			const dir = resolve(workspace, getInput(env, "artifact_dir") || ".hinomi");
 			const result = await readResult(dir);
 			const patchPath = join(dir, PATCH_FILE);
-			const patch = await readFile$1(patchPath).catch(() => null);
+			const patch = await readFile(patchPath).catch(() => null);
 			if (patch === null) throw new FixRunnerError(`No ${PATCH_FILE} in ${dir}`);
 			const baseSha = getInput(env, "base_sha");
 			const paths = verifyPublish({
@@ -20355,8 +19060,7 @@ async function main(io) {
 			exec,
 			publishTimes: registryPublishTimes(io.fetch),
 			log,
-			now: io.now ?? currentTime,
-			searchPath: env.PATH ?? ""
+			now: io.now ?? currentTime
 		};
 		const applyInputs = {
 			...dispatchInputs,

@@ -82,7 +82,7 @@ export interface GithubActionsRunnerOptions {
   /**
    * The release callers should pin, asked per dispatch. The service passes the same resolver
    * its runner status uses, so a dispatch and the status agree on whether the caller takes go,
-   * uv, pip and composer steps. LATEST_FIX_WORKFLOW when absent.
+   * pip and composer steps. LATEST_FIX_WORKFLOW when absent.
    */
   latest?: () => Promise<LatestFixWorkflow | null>
 }

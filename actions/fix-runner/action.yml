@@ -97,10 +97,6 @@ outputs:
     description: true when a project uses Go modules (detect).
   go_version_file:
     description: go.mod setup-go reads the Go version from (detect).
-  setup_uv:
-    description: true when a project uses uv (detect).
-  uv_version:
-    description: uv version to install (detect).
   setup_php:
     description: true when a project uses composer (detect).
   php_version:

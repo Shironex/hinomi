@@ -21,7 +21,7 @@ export const FIX_WORKFLOW = 'Shironex/hinomi/.github/workflows/fix.yml'
 export const LATEST_FIX_WORKFLOW: { sha: string; version: string } | null = null
 
 /**
- * The first release whose reusable workflow takes go, uv, pip and composer steps
+ * The first release whose reusable workflow takes go, pip and composer steps
  * (NEWER_PACKAGE_MANAGERS). A caller pinned to the latest release gets them only when that
  * release is this one or later: a server built before the release (main, a dev build) would
  * otherwise send them to callers pinned to an older release, whose workflow refuses the whole
@@ -267,7 +267,7 @@ export const runnerCallerSchema = z.object({
   /** The caller workflow to copy, pinned to the latest release SHA (or a placeholder). */
   template: z.string(),
   /**
-   * The workflow the file runs takes go, uv, pip and composer steps: it is pinned to the latest
+   * The workflow the file runs takes go, pip and composer steps: it is pinned to the latest
    * release (`current`) and that release is NEWER_PACKAGE_MANAGERS_RELEASE or later. The server
    * sends those steps to a GitHub Actions caller only then. Absent from an older server.
    */

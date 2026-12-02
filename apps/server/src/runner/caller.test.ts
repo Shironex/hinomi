@@ -132,7 +132,7 @@ describe('readCaller', () => {
     ['a release from before them', 'v0.3.0', NEW, false],
     ['an older commit of a release that takes them', 'v0.4.0', OLD, false],
   ])(
-    'says whether a caller pinned to %s takes go, uv, pip and composer steps',
+    'says whether a caller pinned to %s takes go, pip and composer steps',
     async (_label, version, pinned, takes) => {
       const caller = await readCaller(
         client([{ path: PATH, reply: fileReply(renderCallerWorkflow({ sha: pinned })) }]),

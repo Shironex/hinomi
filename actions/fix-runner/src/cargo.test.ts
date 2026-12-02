@@ -205,6 +205,17 @@ describe('cargo lockfile and manifests', () => {
     expect(() => scanToml('a = "open\n')).toThrow(/unterminated string on line 1/)
   })
 
+  it('does not end a multi line basic string at an escaped quote', () => {
+    // `\"` escapes one quote, so `a` runs on to the `"""` of line three and `b = '''` is string
+    // content. Ending `a` early would open a literal string at `b` that swallows the table up
+    // to the comment, hiding it from the scan.
+    const text = ['a = """x\\"""', "b = '''", '"""', '[dependencies]', 'serde = "1"', "# '''", '']
+    expect(scanToml(text.join('\n')).map((e) => [e.table.join('.'), e.key.join('|')])).toEqual([
+      ['', 'a'],
+      ['dependencies', 'serde'],
+    ])
+  })
+
   it('keeps the requirement operator and refuses anything that is not one plain comparator', () => {
     expect(bumpRequirement('1.2', '2.0.1')).toBe('2.0.1')
     expect(bumpRequirement('^1.2.0', '2.0.1')).toBe('^2.0.1')
