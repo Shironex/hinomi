@@ -331,6 +331,20 @@ async function setup(path: string) {
   return { user }
 }
 
+describe('The fixture plan with a composer step', () => {
+  it('holds the composer step back beside the npm step the runner takes', async () => {
+    wideScreen()
+    fixtureApi()
+    await renderApp('/fix-runs?sel=plan-11')
+    const steps = await screen.findByRole('list', { name: 'Plan steps' })
+    const rows = within(steps).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('In the fix PR')
+    expect(rows[1]).toHaveTextContent('kestrel/uri')
+    expect(rows[1]).toHaveTextContent('Held back: runner too old')
+  })
+})
+
 describe('Fix with Hinomi', () => {
   it('asks before a fresh PR when the last one was closed unmerged, then opens the run', async () => {
     wideScreen()
