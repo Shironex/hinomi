@@ -23,8 +23,11 @@ Hinomi has no login yet. Run it behind Tailscale or Cloudflare Access and never 
 | `bad_request` | 400 | The action cannot run as asked (for example a stored token that cannot be decrypted) |
 | `secret_key_missing` | 400 | A token was sent but `HINOMI_SECRET_KEY` is not set |
 | `not_supported` | 400 | For example a connection test for OSV.dev |
+| `unauthorized` | 401 | The [MCP endpoint](mcp.md) got a missing or wrong bearer token |
+| `forbidden` | 403 | The MCP endpoint got a request from a web page that is not this Hinomi |
 | `not_found` | 404 | Unknown route or id |
 | `conflict` | 409 | Duplicate source name, or a state change the finding does not allow |
+| `rate_limited` | 429 | Too many failed MCP token attempts from one address; see `Retry-After` |
 | `unsupported_media_type` | 415 | A body that is not JSON |
 | `payload_too_large` | 413 | Body over 64 KiB |
 | `internal` | 500 | A server bug; details only in the server log |
@@ -379,6 +382,18 @@ Optional: repos with the runner kind `webhook` post their plans to an external r
 | `PATCH /api/settings/webhook-runner` | Any of `url`, `allowPrivate`, `callbackUrl` (`null` clears a URL). The URL must be https with no user or password, and a literal address must be public, unless `allowPrivate` is on (then plain http and private addresses pass): 422 otherwise, also when turning `allowPrivate` off with a private URL stored |
 | `POST /api/settings/webhook-runner/secret` | Makes a new random secret and replaces the old one: 201 `{ secret, settings }`. The only time the secret is shown. Without `HINOMI_SECRET_KEY` it is a 400 `secret_key_missing` |
 | `POST /api/runner/callback` | Where the external runner reports back (also served on `HINOMI_WEBHOOK_PORT`). Not under the 64 KiB API body limit: it reads at most 1 MiB itself. 404 while no secret can be read, 401 with an empty body for a missing, wrong or stale (more than 5 minutes off) `X-Hinomi-Signature`, 413 over the cap, 400 without `X-Hinomi-Delivery` or for invalid JSON, 415 unless JSON, 422 for a malformed body or result, 200 `{ status: "duplicate" }` for a delivery id seen in the last 24 hours, 404 for a run id no webhook run has, 409 when the run cannot take the report (it ended, or the branch head differs), 503 when GitHub could not be asked about the branch, else 200 `{ status: "applied" \| "unchanged", state }` |
+
+### MCP endpoint
+
+Optional, off by default: a read only MCP server for coding agents at `/mcp`, outside `/api`. Setup, the tools and what each request is checked for are in [mcp.md](mcp.md).
+
+| Method and path | Does |
+|---|---|
+| `GET /api/settings/mcp` | `{ enabled, tokenSet, tokenCreatedAt, lastUsedAt, lastFailureAt, failedAttempts, path }`. `lastUsedAt` is the last request with a valid token (written at most once a minute); `lastFailureAt` and `failedAttempts` count refused requests since the server started. The token is never returned |
+| `PATCH /api/settings/mcp` | `{ enabled }`. Turning it on before a token exists is a 409 |
+| `POST /api/settings/mcp/token` | Makes a new random token and replaces the old one (generate and rotate): 201 `{ token, settings }`, sent with `cache-control: no-store`. The only time the token is shown; only its SHA-256 is stored, so it needs no `HINOMI_SECRET_KEY` |
+| `DELETE /api/settings/mcp/token` | Revokes the token: every MCP request is refused with 401 until a new one is made. Answers the settings |
+| `POST /mcp` | The Streamable HTTP endpoint (stateless; `GET` and `DELETE` answer 405). 404 while off, 403 for an `Origin` other than the public address, 429 with `Retry-After` after 10 failed attempts from one address in 15 minutes, 401 with `WWW-Authenticate: Bearer realm="hinomi"` for a missing or wrong token, 413 over 64 KiB. Tools: `overview`, `list_repos`, `repo_findings`, `finding` |
 
 ### Onboarding
 

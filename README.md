@@ -150,6 +150,8 @@ A deployed repo with no advisory coverage is reported as a finding instead of st
 
 New or reopened critical and high findings on deployed repos, and new blind spots, go out right after a scan, with a daily digest for the rest. Channels: Discord, Slack, Telegram, ntfy, Gotify, web push to your browser, a generic webhook (optionally signed with an HMAC secret), and email over SMTP. See [docs/notifications.md](docs/notifications.md).
 
+Coding agents such as Claude Code and Codex can ask the same questions through an optional, read only MCP endpoint: which deployed repos carry which exposed advisories, most urgent first, and which packages to bump in each. It is off by default and needs a token you generate in Settings, Agents. See [docs/mcp.md](docs/mcp.md).
+
 ## Quick start
 
 Hinomi is one container with a SQLite database in `/data`. Images for `linux/amd64` and `linux/arm64` are published to `ghcr.io/shironex/hinomi` on every release, tagged `X.Y.Z`, `X.Y` and `latest`.
