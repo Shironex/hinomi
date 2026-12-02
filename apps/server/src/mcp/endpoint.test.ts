@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createApp } from '../app.js'
 import { createTestApi, seedWorld } from '../api/testing.js'
 import { createMcpEndpoint } from './endpoint.js'
+import { failureKey } from './rate-limit.js'
 import { MCP_SETTING_KEYS } from './settings.js'
 import { connectClient, enableMcp, MCP_URL, postMcp } from './testing.js'
 import { hashMcpToken, verifyMcpToken } from './token.js'
@@ -165,6 +166,31 @@ describe('MCP failure rate limit', () => {
     clock.now = new Date(clock.now.getTime() + 60_000)
     expect((await mcp.handle(request(token), '203.0.113.7')).status).toBe(200)
     expect(mcp.view().failedAttempts).toBe(4)
+  })
+
+  it('counts IPv6 failures per /64, so a host cannot rotate through its addresses', async () => {
+    const clock = { now: new Date('2026-12-02T10:00:00.000Z') }
+    const { mcp } = limitedApp(clock)
+    const token = mcp.settings.rotate(clock.now)
+    mcp.settings.setEnabled(true)
+    for (const address of ['2001:db8:1:2::1', '2001:db8:1:2:a:b:c:d', '2001:db8:1:2:ffff::2']) {
+      expect((await mcp.handle(request('wrong'), address)).status).toBe(401)
+    }
+    expect((await mcp.handle(request(token), '2001:db8:1:2:9::9')).status).toBe(429)
+    // The next /64 is another network.
+    expect((await mcp.handle(request(token), '2001:db8:1:3::1')).status).toBe(200)
+  })
+})
+
+describe('failureKey', () => {
+  it('keeps IPv4 and folds IPv6 into its /64', () => {
+    expect(failureKey('203.0.113.7')).toBe('203.0.113.7')
+    expect(failureKey(null)).toBe('unknown')
+    expect(failureKey('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64')
+    expect(failureKey('2001:DB8:1:2:a:b:c:d')).toBe('2001:db8:1:2::/64')
+    expect(failureKey('2001:db8::1')).toBe('2001:db8:0:0::/64')
+    expect(failureKey('::1')).toBe('0:0:0:0::/64')
+    expect(failureKey('64:ff9b::203.0.113.7')).toBe('64:ff9b:0:0::/64')
   })
 })
 

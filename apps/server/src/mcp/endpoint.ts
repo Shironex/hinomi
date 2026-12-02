@@ -4,15 +4,15 @@ import { silentLogger, type Logger } from '../log.js'
 import { readNotifySettings } from '../notify/index.js'
 import type { Repositories } from '../repository/index.js'
 import type { Scheduler } from '../scheduler/index.js'
-import { FailureLimiter } from './rate-limit.js'
+import { failureKey, FailureLimiter } from './rate-limit.js'
 import { createHinomiMcpServer } from './server.js'
 import { createMcpSettings, type McpSettings } from './settings.js'
 import { bearerToken, verifyMcpToken } from './token.js'
 
 // The /mcp endpoint. Off by default and then a 404 like any unknown route. When on, every
-// request needs the bearer token; failures are counted per client address and an address with
-// too many is refused for a while. Requests from a browser page are refused unless the page is
-// this Hinomi's own public origin, so a website cannot drive the endpoint;
+// request needs the bearer token; failures are counted per client address (per /64 for IPv6)
+// and an address with too many is refused for a while. Requests from a browser page are refused
+// unless the page is this Hinomi's own public origin, so a website cannot drive the endpoint;
 // agents on the command line send no Origin and pass. The token is never logged.
 
 /** Largest request body read. A tool call is a few hundred bytes. */
@@ -40,7 +40,8 @@ export interface McpEndpoint {
   readonly settings: McpSettings
   /**
    * Answers one request to /mcp. `clientAddress` is the address failures are counted against:
-   * the socket peer, or the forwarded client behind a trusted proxy. Never throws.
+   * the socket peer, or the forwarded client behind a trusted proxy (IPv6 by its /64). Never
+   * throws.
    */
   handle(request: Request, clientAddress: string | null): Promise<Response>
   /** The settings with the use and failure state, for the settings API. */
@@ -144,7 +145,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       return failure(403, 'forbidden', 'Requests from a web page are not accepted here')
     }
 
-    const key = clientAddress ?? 'unknown'
+    const key = failureKey(clientAddress)
     const retryAfter = limiter.retryAfter(key, now().getTime())
     if (retryAfter !== null) {
       noteFailure('too many failed attempts', clientAddress)

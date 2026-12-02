@@ -3,6 +3,40 @@
 // the same whatever the guess. In memory only: a restart forgets, which is fine for a limit
 // whose job is to slow a guesser down, not to keep a record.
 
+import { isIPv6 } from 'node:net'
+
+/** The eight 16 bit groups of an IPv6 address, or null when it is not one. */
+function ipv6Groups(address: string): number[] | null {
+  if (!isIPv6(address)) return null
+  let text = address.toLowerCase()
+  // A trailing dotted IPv4 (::ffff:192.0.2.1) becomes two groups.
+  const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text)
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number) as [number, number, number, number]
+    text = `${text.slice(0, v4.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`
+  }
+  const [head = '', tail] = text.split('::')
+  const left = head === '' ? [] : head.split(':')
+  const right = tail === undefined || tail === '' ? [] : tail.split(':')
+  const fill = tail === undefined ? 0 : 8 - left.length - right.length
+  return [...left, ...Array<string>(fill).fill('0'), ...right].map((g) => Number.parseInt(g, 16))
+}
+
+/**
+ * The key failures are counted under: an IPv4 address as is, an IPv6 address by its /64. One
+ * host usually holds a whole /64 (SLAAC, privacy addresses), so counting single IPv6 addresses
+ * would let it pick a fresh one for every guess.
+ */
+export function failureKey(address: string | null): string {
+  if (address === null) return 'unknown'
+  const groups = ipv6Groups(address)
+  if (!groups) return address
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.toString(16))
+    .join(':')}::/64`
+}
+
 export interface FailureLimiterOptions {
   /** Failures an address may have in one window. */
   max: number
