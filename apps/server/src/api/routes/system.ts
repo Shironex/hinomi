@@ -126,7 +126,7 @@ function osvHealth(repositories: Repositories): SourceHealth {
 }
 
 /** Every source row, plus OSV.dev when it has no row of its own. */
-function allSourceHealth(repositories: Repositories): SourceHealth[] {
+export function allSourceHealth(repositories: Repositories): SourceHealth[] {
   const rows = repositories.sources.list()
   const health = rows.map(sourceHealth)
   return rows.some((s) => s.kind === 'osv') ? health : [...health, osvHealth(repositories)]
@@ -199,7 +199,10 @@ export function funnelReach(ranked: RankedFinding[]): Record<FunnelStep, FunnelR
  * otherwise the latest finished run. Connected but never scanned is queued:
  * the scheduler starts the first scan as soon as a source is connected.
  */
-export function scanStatus(repositories: Repositories, scheduler: Scheduler): ScanStatusDto {
+export function scanStatus(
+  repositories: Repositories,
+  scheduler: Pick<Scheduler, 'progress' | 'nextScanAt'>,
+): ScanStatusDto {
   const progress = scheduler.progress()
   if (progress) {
     return {

@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.6",
+    "@modelcontextprotocol/server": "2.4.0",
     "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.17",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@hinomi/shared": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.5",
     "drizzle-kit": "^0.31.11",

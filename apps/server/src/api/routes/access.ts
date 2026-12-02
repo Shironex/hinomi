@@ -5,7 +5,7 @@ import { detectAccess, type AccessOptions } from '../../access/index.js'
 import { send } from '../http.js'
 
 /** The socket peer address, or undefined outside the Node server (app.request in tests). */
-function remoteAddress(c: Context): string | undefined {
+export function remoteAddress(c: Context): string | undefined {
   try {
     return getConnInfo(c).remote.address
   } catch {

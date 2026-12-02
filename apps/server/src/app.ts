@@ -3,17 +3,20 @@ import { basename, join } from 'node:path'
 import { serveStatic } from '@hono/node-server/serve-static'
 import {
   GITHUB_WEBHOOK_PATH,
+  MCP_PATH,
   RUNNER_CALLBACK_PATH,
   versionResponseSchema,
   type HealthResponse,
   type VersionResponse,
+  currentTime,
 } from '@hinomi/shared'
 import { Hono } from 'hono'
-import type { AccessOptions } from './access/index.js'
+import { clientAddress, type AccessOptions } from './access/index.js'
 import { errorBody, errorHandler } from './api/http.js'
 import { registerApiRoutes, type ApiOptions } from './api/index.js'
-import { accessRoutes } from './api/routes/access.js'
+import { accessRoutes, remoteAddress } from './api/routes/access.js'
 import { silentLogger, type Logger } from './log.js'
+import { mcpSettingsRoutes, type McpEndpoint } from './mcp/index.js'
 import {
   describeBuild,
   readBuildInfo,
@@ -34,6 +37,8 @@ export interface AppOptions {
   build?: BuildInfo
   /** The daily update check behind /api/version. Without it no update is ever reported. */
   updates?: Pick<UpdateChecker, 'available' | 'check'>
+  /** The optional MCP endpoint at /mcp and its settings under /api/settings/mcp. Needs `api`. */
+  mcp?: McpEndpoint
 }
 
 /** Files that must always be revalidated so a new build, and its service worker, is seen at once. */
@@ -57,6 +62,7 @@ export function createApp({
   access = {},
   build = readBuildInfo({}),
   updates,
+  mcp: mcpOption,
 }: AppOptions = {}) {
   const app = new Hono()
   const onError = errorHandler(apiOptions?.log ?? log)
@@ -70,6 +76,20 @@ export function createApp({
   const callback = apiOptions?.webhookRunner?.receiver
   if (callback) app.post(RUNNER_CALLBACK_PATH, (c) => callback.handle(c.req.raw))
 
+  // The MCP endpoint for agents: its own token check and body cap, so it sits outside /api. It
+  // is always routed, so a server without it, or with it off, answers 404 here too.
+  const mcp = apiOptions ? mcpOption : undefined
+  app.all(MCP_PATH, (c) => {
+    if (!mcp) return c.json(errorBody('not_found', 'No such API route'), 404)
+    const client = clientAddress(
+      { remoteAddress: remoteAddress(c), header: (name) => c.req.header(name) },
+      access,
+    )
+    return mcp.handle(c.req.raw, client.ip?.address ?? null)
+  })
+  // Agents probe these for OAuth; Hinomi has none, so say so instead of serving the SPA.
+  app.all('/.well-known/oauth-*', (c) => c.json(errorBody('not_found', 'No such route'), 404))
+
   const api = new Hono()
   api.onError(onError)
   api.get('/health', (c) => c.json<HealthResponse>({ status: 'ok', version: build.version }))
@@ -82,6 +102,8 @@ export function createApp({
   })
   api.route('/access', accessRoutes(access))
   if (apiOptions) registerApiRoutes(api, { ...(updates && { updates }), ...apiOptions })
+  // After registerApiRoutes, so the API's body limit covers these routes too.
+  if (mcp) api.route('/settings/mcp', mcpSettingsRoutes(mcp, apiOptions?.now ?? currentTime))
   app.route('/api', api)
   // Unknown API routes answer with JSON instead of falling through to the SPA.
   app.all('/api/*', (c) => c.json(errorBody('not_found', 'No such API route'), 404))

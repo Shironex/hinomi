@@ -4,6 +4,7 @@ import { createApp } from '../app.js'
 import { createSecretBox } from '../crypto/secret-box.js'
 import { createTestRepositories, TEST_SECRET } from '../db/test-db.js'
 import type { Logger } from '../log.js'
+import { createMcpEndpoint } from '../mcp/index.js'
 import { createNotifier, SmtpError, type MailMessage, type ResolvedEmail } from '../notify/index.js'
 import type { Repositories } from '../repository/index.js'
 import type { FindingChange, RunScanOptions, ScanSources, ScanSummary } from '../scan/index.js'
@@ -208,6 +209,12 @@ export function createTestApi({
       },
     }),
   }
+  const mcp = createMcpEndpoint({
+    repositories: repos,
+    scheduler,
+    version: 'test',
+    log: logger.log,
+  })
   const app = createApp({
     api: {
       repositories: repos,
@@ -224,6 +231,7 @@ export function createTestApi({
       ...(support && { support }),
       ...(guards && { guards }),
     },
+    mcp,
   })
 
   async function call(
@@ -258,6 +266,7 @@ export function createTestApi({
     onDigestHourChanged,
     githubWebhook,
     runnerCallback,
+    mcp,
     runnerPosts,
     runnerAnswer,
   }

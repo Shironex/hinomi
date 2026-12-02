@@ -3,6 +3,7 @@ import { createCfAccessVerifier, createIpMatcher } from './access/index.js'
 import { createApp, createWebhookApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createConsoleLogger } from './log.js'
+import { createMcpEndpoint } from './mcp/index.js'
 import { createNotifier, readNotifySettings } from './notify/index.js'
 import {
   cachedRunnerGithub,
@@ -163,6 +164,14 @@ const { build } = config
 const updates = createUpdateChecker({ settings: storage.repositories.settings, build, log })
 log.info('build', { version: build.version, commit: build.commit })
 
+// The optional MCP endpoint for coding agents: read only, off until turned on in Settings.
+const mcp = createMcpEndpoint({
+  repositories: storage.repositories,
+  scheduler,
+  version: build.version,
+  log,
+})
+
 const app = createApp({
   build,
   updates,
@@ -178,6 +187,7 @@ const app = createApp({
     webhookRunner,
     localRunner,
   },
+  mcp,
   access: {
     ...(config.trustedProxies.length > 0 && {
       isTrustedProxy: createIpMatcher(config.trustedProxies),

@@ -42,6 +42,7 @@ const ERROR_TAXONOMY = [
   'HttpError',
   'InvalidCidrError',
   'LocalStepError',
+  'McpToolError',
   'OsvRequestError',
   'RegistryError',
   'SchedulerClosedError',
@@ -80,11 +81,13 @@ const SERVER_LAYERS = {
     'support',
     'webhook',
   ],
+  mcp: ['api', 'db', 'notify', 'repository', 'scan', 'scheduler'],
 }
 // Folders with an index.ts barrel are imported through it, never past it.
 const SERVER_BARRELS = [
   'access',
   'api',
+  'mcp',
   'notify',
   'repository',
   'runner',
