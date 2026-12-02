@@ -13,3 +13,11 @@ export {
   type AccessRequest,
 } from './detect.js'
 export { createIpMatcher, InvalidCidrError, parseIp, type ParsedIp } from './ip.js'
+export {
+  checkCrossSite,
+  originOf,
+  ownOrigin,
+  type CrossSiteOptions,
+  type CrossSiteRequest,
+  type CrossSiteVerdict,
+} from './cross-site.js'
