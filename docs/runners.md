@@ -10,6 +10,13 @@ A fix runner applies a repo's fix plan, pushes the branch `hinomi/fix-plan` (or 
 
 Every kind is off until the runner is turned on for the repo. After the branch is pushed every kind is the same: the PR, its checks, the deploy and the verification rescan are tracked as described in [api.md](api.md#fix-runner-and-fix-runs). The design and its trade offs are in [design/fix-runner.md](design/fix-runner.md#21-65-webhook-and-local-runners).
 
+### Lockfiles a runner updates
+
+The fix runner action (on GitHub Actions and in the local runner) updates package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock (and bun.lockb), Cargo.lock, go.mod with go.sum, requirements.txt pins and composer.lock. Hinomi also reads uv.lock, poetry.lock and Gemfile.lock to find vulnerable packages, but it never updates them: the plan lists their steps for a person to apply, with the reason.
+
+- **uv.lock is not fixed yet.** uv cannot lock without running a Python interpreter, and while it locks it can run the build backend of the repo's own projects, which is repo code. [#206](https://github.com/Shironex/hinomi/issues/206) tracks support that edits uv.lock directly from PyPI data and never runs uv.
+- **poetry.lock and Gemfile.lock** are left to a person on purpose: poetry and bundler run package code while they lock and cannot be told not to ([design, section 22](design/fix-runner.md#22-170-the-lockfile-update-ecosystems)).
+
 ## The webhook runner
 
 For plans that should run on your own CI, a build box or a queue. Hinomi posts the plan, the external runner applies it, pushes the fix branch with its own credential and reports back on the callback path. Hinomi never sends its GitHub credential to it.
@@ -109,7 +116,7 @@ For a Hinomi with no Actions minutes and no other runner: the plan is applied on
    USER 10001:10001
    ```
 
-   For Go, uv or composer projects add `go`, `uv` or `php` with `composer` the same way. requirements.txt pins need no tool.
+   For Go or composer projects add `go` or `php` with `composer` the same way. requirements.txt pins need no tool. uv.lock is not fixed yet, so no runner needs uv ([lockfiles a runner updates](#lockfiles-a-runner-updates)).
 
 3. Set `HINOMI_LOCAL_RUNNER=1`. The runner status then says whether the host can run it (`runners.local` in `GET /api/repos/:id/runner`); without git on the PATH it says so.
 4. Use a GitHub App source with Contents: write, Pull requests: write and Metadata: read. An installation token lasts an hour. A personal access token works too, but it stays valid after the run.
@@ -142,7 +149,7 @@ The UI shows this warning next to the kind (`LOCAL_RUNNER_WARNING`):
 
 > The local runner applies fix plans on this Hinomi host. The repo's package manager config and hooks run as the Hinomi user, next to the database and the encrypted tokens, and the push token sits in the runner's environment while it runs. Use it only in a dedicated container with no other mounts, never on a workstation.
 
-- **Repo code on the host.** The lockfile update runs the repo's own `.pnpmfile.cjs` or yarn plugins, and the package manager reads the repo's config files (`.npmrc`, `.yarnrc.yml`, `bunfig.toml`, `.cargo/config.toml`, `pyproject.toml` and `uv.toml`, `composer.json`), as in the GitHub apply job. go, uv and composer run with their package code switched off (`GOTOOLCHAIN=local`, `--no-build`, `--no-scripts --no-plugins`; a uv project whose metadata is dynamic, or that sits in a workspace above it whose root or members are, and so needs a build backend, is refused, and so is a composer project with a vcs, path or artifact repository), and uv with an absolute interpreter from the host's PATH outside the checkout and its environment and cache in a temp folder, so a committed `.venv` or `.python-version` never runs. The local runner takes go, uv, pip and composer steps; the bundled action is the server's own. They run as the Hinomi user, with read access to the data folder (the database and the encrypted tokens). With `HINOMI_LOCAL_RUNNER_CHECKS=1` every install script and test of the repo runs there too.
+- **Repo code on the host.** The lockfile update runs the repo's own `.pnpmfile.cjs` or yarn plugins, and the package manager reads the repo's config files (`.npmrc`, `.yarnrc.yml`, `bunfig.toml`, `.cargo/config.toml`, `composer.json`), as in the GitHub apply job. go and composer run with their package code switched off (`GOTOOLCHAIN=local`, `--no-scripts --no-plugins`; a composer project with a vcs, path or artifact repository is refused). The local runner takes go, pip and composer steps; the bundled action is the server's own. They run as the Hinomi user, with read access to the data folder (the database and the encrypted tokens). With `HINOMI_LOCAL_RUNNER_CHECKS=1` every install script and test of the repo runs there too.
 - **Isolation is not a sandbox.** Process groups and a scrubbed environment stop leaks by accident, not a hostile process: it can read files the Hinomi user can read, call `setsid` to leave its group, or reach the network.
 - **The token.** The push token is in the environment of the clone and publish processes while they run, readable by other processes of the same user. A personal access token stays valid after the run; prefer the GitHub App.
 - **The patch.** The publish step only pushes what the apply step hashed, and only the allowed dependency files; a person reviews the PR and Hinomi never merges.
