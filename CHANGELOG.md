@@ -2,6 +2,68 @@
 
 All notable changes to Hinomi. Versions follow [Semantic Versioning](https://semver.org/); release images are on `ghcr.io/shironex/hinomi`.
 
+## 0.4.0 (2026-12-02)
+
+Hinomi now talks to your agents and reaches you where you already are. Version 0.3.0 guarded what Hinomi finds; this release puts those findings in the hands of a coding agent through a read only MCP server, adds the notification channels people asked for, lets the fix runner update Go, requirements.txt and composer projects, and closes the ways a web page you visit could drive an API that has no login.
+
+### Highlights
+
+- **An MCP server for agents.** A read only endpoint at `/mcp`, off by default, behind a token Hinomi shows once. A coding agent such as Claude Code or Codex asks which deployed repos carry exposed advisories and which packages to bump. See [docs/mcp.md](docs/mcp.md).
+- **More notification channels.** ntfy, Gotify, Slack, Telegram and web push to the browser you installed Hinomi in join Discord, the webhook and email. The webhook can now be signed.
+- **The fix runner reads more.** It updates go.mod with go.sum, requirements.txt pins and composer.lock, next to the npm family and Cargo.
+- **A guard for archived repos.** `archived_deployed` is now a guard check per deployment: a deployment that runs an archived repo fails, and one GitHub cannot answer for says unknown.
+- **API hardening.** Hinomi refuses writes sent by pages on other sites and Host names it is not known by (DNS rebinding), and the MCP endpoint checks the full origin of a browser request.
+
+### What's New
+
+#### MCP server
+- Off by default. Settings, Agents generates a token (`hinomi_mcp_` and 43 more characters) shown once, turns the endpoint on, and prints the Claude Code and Codex config with your address filled in. The configs read the token from the `HINOMI_MCP_TOKEN` environment variable, so it never sits in a file or a command line.
+- Only the SHA-256 of the token is stored, so it needs no `HINOMI_SECRET_KEY` and no migration. Rotate makes a new token and refuses the old one at once; revoke removes it.
+- Four tools, all read only: `overview`, `list_repos` (most urgent first), `repo_findings` (findings, plus the packages to bump folded per package) and `finding`. Nothing marks findings, starts scans or dispatches fix runs, and no result holds a token, secret, webhook URL or source credential.
+- Lists in a result are capped, and a `truncated` field names what was cut.
+- Every request is checked in this order: off answers 404, a browser `Origin` must be the public address exactly, 10 failed attempts from one address in 15 minutes answer 429, then the bearer token. Settings, Agents shows when the token was last used and how many requests were refused.
+- Streamable HTTP, stateless, 64 KiB request bodies, no OAuth. It is served on the main port next to the UI, not on `HINOMI_WEBHOOK_PORT`.
+
+#### Notification channels
+- New kinds: Slack (incoming webhook), Telegram (bot token and chat id), ntfy, Gotify, and web push for the installed app ("This browser" in Settings, Notifications). They follow the rules the existing channels follow: minimum severity, the summary on a channel's first scan and above 10 items, the daily digest, fix run events and never announcing an event twice.
+- The generic webhook can carry a signing secret: `X-Hinomi-Signature: t=<unix>,v1=<hmac sha256 of "t.body">`, the same scheme as the webhook runner.
+- A channel can store a second secret next to its URL (the signing secret, the ntfy or Gotify token, the Telegram bot token, the push keys). It is sealed with `HINOMI_SECRET_KEY` like the URL and never returned by the API.
+- Web push is end to end encrypted (RFC 8291) and signed with VAPID (RFC 8292), with no new dependency. The VAPID key pair is made on first use. A 404 or 410 from the push service turns the channel off.
+- Channel URLs are checked when saved, and delivery refuses any non public address at connection time. A webhook, ntfy or Gotify channel for a server on your own network needs **Allow private addresses**. Webhooks saved before this release keep reaching private addresses.
+- Every host a channel calls is in the self-hosting guide's [Outbound connections](docs/self-hosting.md#outbound-connections) table.
+
+#### Fix runner
+- go.mod (with go.sum), requirements.txt and composer.lock findings are fixed by the runner. Go runs `go get` with `GOTOOLCHAIN=local`; requirements.txt is a text edit of the pin; composer runs `composer update --no-install --no-scripts --no-plugins`. No step runs package code.
+- Go, pip and composer steps go to the local runner, and to a GitHub Actions caller only when it is pinned to the latest release and that release is v0.4.0 or later. Other callers get the plan without those steps, so their npm and Cargo fixes keep working, and the plan pane marks each held step "Held back: runner too old".
+- uv.lock, poetry.lock and Gemfile.lock are not updated. Their steps are listed for a person with the reason: uv.lock fixes are not supported yet (#206), and poetry and bundler run package code while they lock.
+- Left to a person with the reason: a requirements.txt package pinned under several environment markers, a composer project with a vcs, path or artifact repository, a `config.bump-after-update` other than `false`, and a `require.php` no PHP from 7.2 on satisfies.
+- The runner sets up Go and PHP with `setup-go` and `setup-php` (both pinned by commit SHA, caches off) and composer 2.11.1, keeps composer's folders inside its own and removes the temporary one when the step ends.
+
+#### Archived repos
+- `archived_deployed` is a guard check with the same id, judged per deployment from the repo health the scan already reads. It fails for an archived repo, passes otherwise, and says unknown when every GitHub source answers 404 or has lost access. Overrides set earlier keep working.
+- A deployed repo that no source's account list names is now asked of each GitHub source directly, so a rename redirect and a deleted repo are both seen.
+
+### Fixes
+- The Settings, Agents token is cleared when you press Done.
+- An unknown `archived_deployed` finding names the repo it could not read and says when access was lost.
+
+### Under the Hood
+- No migrations: the MCP settings live in the settings table.
+- New dependency: `@modelcontextprotocol/server` 2.4.0, the v2 SDK, which pulls in only zod and its core.
+- Dependency updates: hono 4.13.22, @hono/node-server 2.1.11, better-sqlite3 13.2.0, nodemailer 10.6.1, eslint 10.15, prettier 3.10, vite 8.3.8, vitest 5.1.2, playwright 1.65.1 and other minor and patch bumps.
+- The self-hosting guide explains how Hinomi reads Coolify's image scanner and why it skips the server switch, and the two Coolify 4.7.0 "off" reasons of the image scan are covered by tests.
+- The fix runner has tests against a real go and a real composer, and CI checks that its toolchain step leaves no token behind.
+
+### Upgrade notes
+- **Host names and cross-site writes.** Hinomi now answers only Host names it is known by (`421`, code `host_not_allowed`) and refuses `POST`, `PUT`, `PATCH` and `DELETE` on `/api` sent by pages on other sites (`403`, code `cross_site_request`). Reaching Hinomi by an IP address, `localhost`, a Tailscale name (`*.ts.net` or a single label MagicDNS name), through a proxy listed in `HINOMI_TRUSTED_PROXIES`, with a verified Cloudflare Access token, or by the public address under Settings, Notifications needs nothing.
+- A LAN name or a custom domain that is none of those must be listed in the new `HINOMI_ALLOWED_HOSTS` (comma separated, `*.example.dev` for subdomains). Listed names are also accepted as page origins for changes. An entry that is not a host name stops startup with an error that names it.
+- Behind a plain HTTP proxy that rewrites `Host` (nginx's default `Host $proxy_host`), every change in the UI is refused with `cross_site_request` while pages still load. Set the address you open as the public address, trust the proxy in `HINOMI_TRUSTED_PROXIES` and make it send `X-Forwarded-Host`, or list the name in `HINOMI_ALLOWED_HOSTS`. If the UI already refuses to save the public address, set it with the curl command in [Upgrades](docs/self-hosting.md#upgrades) of the self-hosting guide. See [docs/access.md](docs/access.md#host-names-and-cross-site-requests).
+- **Direct connections for channels.** Discord, Slack, Telegram, web push and any ntfy, Gotify or webhook channel without **Allow private addresses** now connect directly and ignore `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_USE_ENV_PROXY`. On a deployment that reaches the internet only through an egress proxy they fail until the container can reach their hosts directly. The new hosts are `hooks.slack.com`, `api.telegram.org` and the push service your browser chose; the full list is under [Outbound connections](docs/self-hosting.md#outbound-connections).
+- **Fix runner callers.** Go, pip and composer fix steps reach a GitHub Actions caller only when its workflow is pinned to v0.4.0 or later. Until you repin, those steps are left out of the plan and the rest still works. Press "Update pin PR" in the repo's fix runner panel (Hinomi opens the pull request that moves the pin), or change the pin yourself. uv.lock fixes are not supported yet (#206), and uv steps are listed for a person. A `composer.json` with `bump-after-update` set to anything but `false`, or with vcs, path or artifact repositories, is left to a person.
+- **MCP endpoint.** It is off by default (Settings, Agents), and `/mcp` needs the same protection as the UI: reach it over Tailscale or through your protected proxy, never expose it on its own. Behind Cloudflare Access, a command line agent needs a service token.
+- No migrations run in this release. Back up the `/data` volume anyway, with your `HINOMI_SECRET_KEY`, before you upgrade.
+- Run `docker pull ghcr.io/shironex/hinomi:0.4.0`; `latest` and `0.4` move to this release.
+
 ## 0.3.0 (2026-11-16)
 
 Hinomi now guards what it finds. Version 0.2.0 fixed vulnerable dependencies; this release looks at the other half of staying safe: how your deployments are configured and whether what runs on them is still supported. It also reads more than Coolify, more than lockfiles and more than deployed repos.
