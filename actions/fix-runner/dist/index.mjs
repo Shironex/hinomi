@@ -16828,6 +16828,7 @@ function composerDirs() {
 	return dirs;
 }
 const UNOVERRIDABLE_PATH_KEYS = ["archive-dir"];
+const BUMP_KEY = "bump-after-update";
 const DEFAULT_ROOT_VERSION = "dev-main";
 const ROOT_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 function rootVersionOf(composerJson) {
@@ -16866,8 +16867,11 @@ function composerCommand(args, rootVersion = DEFAULT_ROOT_VERSION) {
 }
 function configProblem(data) {
 	const config = isJsonObject(data) && isJsonObject(data.config) ? data.config : null;
-	const key = UNOVERRIDABLE_PATH_KEYS.find((name) => config !== null && Object.hasOwn(config, name));
-	return key ? `composer.json sets config.${key}, a path Hinomi cannot override` : null;
+	if (config === null) return null;
+	const key = UNOVERRIDABLE_PATH_KEYS.find((name) => Object.hasOwn(config, name));
+	if (key) return `composer.json sets config.${key}, a path Hinomi cannot override`;
+	if (Object.hasOwn(config, BUMP_KEY) && config[BUMP_KEY] !== false) return `composer.json sets config.${BUMP_KEY}, which would rewrite composer.json and make the lock not match it; Hinomi cannot turn it off`;
+	return null;
 }
 const VENDOR_DEPTH = 2;
 function vendorSymlink(fs, root) {
@@ -17020,6 +17024,7 @@ const composerApplier = {
 		return ctx.publishTimes.publishedAt(name.toLowerCase(), version, PACKAGIST_API);
 	},
 	applyStep: checkStep$1,
+	untouchedByLockfileInstall: (ctx) => [repoJoin(ctx.root, "composer.json")],
 	lockfileInstall(ctx, { steps }) {
 		return composerUpdateCommand(steps, rootVersionOf(composerJsonOf(ctx.fs, ctx.root))) ?? [];
 	},
@@ -18177,6 +18182,8 @@ var ApplyRun = class {
 			steps
 		});
 		this.install.ran = true;
+		const guarded = entry.applier.untouchedByLockfileInstall?.(entry.ctx) ?? [];
+		const before = await Promise.all(guarded.map((path) => this.deps.fs.readBytes(path)));
 		const outputs = [];
 		for (const command of commands) {
 			const result = await this.run(command, entry.project.root, INSTALL_TIMEOUT_MS);
@@ -18186,6 +18193,17 @@ var ApplyRun = class {
 				ok: false,
 				output: outputs.join("\n")
 			};
+		}
+		for (const [index, path] of guarded.entries()) {
+			const after = await this.deps.fs.readBytes(path);
+			const was = before[index] ?? null;
+			if (was === null ? after !== null : after === null || !was.equals(after)) {
+				outputs.push(`the lockfile install changed ${path}, which it must leave as it was`);
+				return {
+					ok: false,
+					output: outputs.join("\n")
+				};
+			}
 		}
 		return {
 			ok: true,

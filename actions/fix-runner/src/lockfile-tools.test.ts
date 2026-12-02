@@ -35,6 +35,7 @@ import {
   fixtureRepo,
   inputs,
   mockPublishTimes,
+  passingPm,
   readText,
   step,
   type PmHandler,
@@ -549,6 +550,71 @@ describe('composer and a config path no environment variable overrides', () => {
     expect(
       configProblem({ config: { 'cache-files-dir': '/tmp/elsewhere', 'data-dir': '/tmp/d' } }),
     ).toBeNull()
+  })
+})
+
+describe('composer bump-after-update', () => {
+  it.each([
+    ['true', true],
+    ['dev', 'dev'],
+    ['no-dev', 'no-dev'],
+    ['all', 'all'],
+    ['null', null],
+    ['a string', 'false'],
+  ])('refuses %s, which makes composer rewrite composer.json', (_label, value) => {
+    expect(configProblem({ config: { 'bump-after-update': value } })).toContain(
+      'config.bump-after-update',
+    )
+  })
+
+  it('allows it off or absent', () => {
+    expect(configProblem({ config: { 'bump-after-update': false } })).toBeNull()
+    expect(configProblem({ config: {} })).toBeNull()
+    expect(configProblem({})).toBeNull()
+  })
+
+  it('skips the step before composer runs', async () => {
+    const root = await fixtureRepo('composer-project', async (dir) => {
+      const fs = nodeRepoFs(dir)
+      const json = JSON.parse((await fs.read('composer.json')) ?? '{}') as Record<string, unknown>
+      await fs.write(
+        'composer.json',
+        JSON.stringify({ ...json, config: { 'bump-after-update': true } }, null, 2),
+      )
+    })
+    const exec = fakeExec(passingPm('Composer version 2.11.1'))
+    const { result } = await runApply(
+      inputs(dispatch([toolStep(1, 'composer', 'kestrel/uri', '1.2.0', '1.2.4')])),
+      deps(root, exec, mockPublishTimes({ 'kestrel/uri@1.2.4': OLD })),
+    )
+    expect(result.steps[0]).toMatchObject({ status: 'skipped', reason: 'manual_specifier' })
+    expect(result.steps[0]?.detail).toContain('bump-after-update')
+    expect(exec.calls.map(argv)).not.toContainEqual(expect.stringContaining('composer update'))
+  })
+
+  it('fails the install when composer.json changed under the lock step', async () => {
+    const root = await fixtureRepo('composer-project')
+    const lockStep = fakeTool(
+      root,
+      'Composer version 2.11.1',
+      (args) => args[0] === 'update',
+      (before) => ({ 'composer.lock': before }),
+    )
+    const exec = fakeExec(async (call) => {
+      const result = await lockStep(call)
+      if (call.command.args[0] === 'update') {
+        const fs = nodeRepoFs(root)
+        await fs.write('composer.json', `${(await fs.read('composer.json')) ?? ''} `)
+      }
+      return result
+    })
+    const { result } = await runApply(
+      inputs(dispatch([toolStep(1, 'composer', 'kestrel/uri', '1.2.0', '1.2.4')])),
+      deps(root, exec, mockPublishTimes({ 'kestrel/uri@1.2.4': OLD })),
+    )
+    expect(result.steps[0]).toMatchObject({ status: 'failed', reason: 'install_failed' })
+    expect(result.steps[0]?.detail).toContain('composer.json')
+    expect(result.patch).toBeNull()
   })
 })
 
