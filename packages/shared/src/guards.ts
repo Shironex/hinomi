@@ -311,7 +311,7 @@ export const GUARD_COPY: Record<GuardCheck, GuardCopy> = {
     explanation: {
       fail: 'The deployment runs code from an archived repo. Archived repos are read only: Dependabot opens no fix pull requests, nothing new gets merged, and Hinomi cannot open a fix pull request either, so its vulnerabilities stay unpatched.',
       unknown:
-        'GitHub could not say whether the repo is archived: no connected GitHub source sees it (it was deleted, moved to an account the token cannot read, or is hosted elsewhere), or GitHub is not connected.',
+        'GitHub could not say whether the repo is archived: no connected GitHub source sees it (it was deleted, moved to an account the token cannot read, or is hosted elsewhere), the token lost access to it (sign in or permission refused), or GitHub is not connected.',
     },
     fix: {
       fail: 'Unarchive the repo if the app is still maintained, or move the deployment to the repo that replaced it. If the app is frozen on purpose, turn this check off for the deployment with a reason.',
