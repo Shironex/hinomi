@@ -17734,6 +17734,11 @@ function logicalLines(text) {
 function withoutComment(line) {
 	return line.replace(/\\\n/g, " ").replace(/(?:^|\s)#.*$/gm, "").trim();
 }
+function markerOf(line) {
+	const semi = line.indexOf(";");
+	if (semi === -1) return "";
+	return (line.slice(semi + 1).split(/\s--?[a-zA-Z]/)[0] ?? "").replace(/\s+/g, "").replace(/'/g, "\"");
+}
 function requirementPins(text) {
 	const pins = [];
 	for (const { text: logical, start } of logicalLines(text)) {
@@ -17746,7 +17751,8 @@ function requirementPins(text) {
 			version: match[2],
 			start: versionAt,
 			end: versionAt + match[2].length,
-			hashed: /(?:^|\s)--hash[=\s]/.test(withoutComment(logical))
+			hashed: /(?:^|\s)--hash[=\s]/.test(withoutComment(logical)),
+			marker: markerOf(withoutComment(logical))
 		});
 	}
 	return pins;
@@ -17826,6 +17832,12 @@ async function editPins(ctx, step) {
 		status: "failed",
 		reason: "edit_failed",
 		detail: `${ctx.lockfile} is missing`
+	};
+	const markers = [...new Set(found.pins.map((pin) => pin.marker || "no marker"))];
+	if (markers.length > 1) return {
+		status: "skipped",
+		reason: "manual_specifier",
+		detail: `${ctx.lockfile} pins ${apply.packageName} under several environment markers (${markers.join(", ")}): move the right pin by hand`.slice(0, 500)
 	};
 	const moving = found.pins.filter((pin) => apply.from.includes(pin.version) || compareVersions(pin.version, apply.to) < 0);
 	if (moving.length === 0) return {

@@ -10,7 +10,9 @@ import { normalizePypiName } from './uv.js'
 // lockfile_update the runner makes as a text edit: the `==<from>` pin of the package becomes
 // `==<to>`, extras, markers, comments and layout untouched. No tool runs at all, neither while
 // applying nor as the install, so no package code runs. A pin with `--hash` options is left to
-// a person: its hashes would have to change with it (regenerate the file with its tool).
+// a person: its hashes would have to change with it (regenerate the file with its tool). So is
+// a package pinned more than once under different environment markers: the step does not say
+// which environment the advisory is about.
 
 /** One `name==version` pin: where its version sits in the text and whether it carries hashes. */
 export interface RequirementPin {
@@ -21,6 +23,8 @@ export interface RequirementPin {
   start: number
   end: number
   hashed: boolean
+  /** The environment marker after `;`, spaces removed and quotes made double; empty when none. */
+  marker: string
 }
 
 // name, optional extras, `==` (not `===`), the version up to whitespace, `;`, `#` or `\`.
@@ -71,6 +75,15 @@ function withoutComment(line: string): string {
     .trim()
 }
 
+/** A pin's environment marker in one spelling, so two pins can be compared; empty when none. */
+function markerOf(line: string): string {
+  const semi = line.indexOf(';')
+  if (semi === -1) return ''
+  // Options such as --hash follow the marker.
+  const marker = line.slice(semi + 1).split(/\s--?[a-zA-Z]/)[0] ?? ''
+  return marker.replace(/\s+/g, '').replace(/'/g, '"')
+}
+
 /** Every exact pin of a requirements.txt, continuation lines joined. */
 export function requirementPins(text: string): RequirementPin[] {
   const pins: RequirementPin[] = []
@@ -85,6 +98,7 @@ export function requirementPins(text: string): RequirementPin[] {
       start: versionAt,
       end: versionAt + match[2].length,
       hashed: /(?:^|\s)--hash[=\s]/.test(withoutComment(logical)),
+      marker: markerOf(withoutComment(logical)),
     })
   }
   return pins
@@ -163,6 +177,20 @@ export async function editPins(ctx: ProjectContext, step: FixDispatchStep): Prom
   const found = await pinsOf(ctx, apply.packageName)
   if (!found)
     return { status: 'failed', reason: 'edit_failed', detail: `${ctx.lockfile} is missing` }
+  // Pins under different environment markers are different requirements (an older version
+  // for an older Python, say); the step does not say which of them the advisory is about.
+  const markers = [...new Set(found.pins.map((pin) => pin.marker || 'no marker'))]
+  if (markers.length > 1) {
+    return {
+      status: 'skipped',
+      reason: 'manual_specifier',
+      detail:
+        `${ctx.lockfile} pins ${apply.packageName} under several environment markers (${markers.join(', ')}): move the right pin by hand`.slice(
+          0,
+          500,
+        ),
+    }
+  }
   const moving = found.pins.filter(
     (pin) => apply.from.includes(pin.version) || compareVersions(pin.version, apply.to) < 0,
   )
