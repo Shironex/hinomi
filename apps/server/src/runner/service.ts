@@ -201,7 +201,9 @@ export function createFixRunService(options: FixRunServiceOptions) {
     openRunnerGithub(repositories, repoId, { ...(options.fetch && { fetch: options.fetch }) })
   const webhookDelivery = options.webhookDelivery
   const runners: Record<FixRunnerKind, FixRunner | null> = {
-    github_actions: options.runner ?? new GithubActionsRunner({ repositories, github, now }),
+    github_actions:
+      options.runner ??
+      new GithubActionsRunner({ repositories, github, now, latest: resolveLatest }),
     webhook:
       options.runners?.webhook ??
       (webhookDelivery

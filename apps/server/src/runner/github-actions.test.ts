@@ -13,6 +13,7 @@ import type { Repositories } from '../repository/index.js'
 import { MAX_DECOMPRESSED_PLAN_BYTES, zlibCompressor } from './compressor.js'
 import { GithubActionsRunner } from './github-actions.js'
 import { openRunnerGithub } from './github.js'
+import { createFixRunService } from './service.js'
 import {
   connectGithubToken,
   fakeGithub,
@@ -272,7 +273,7 @@ describe('GithubActionsRunner.dispatch with go, uv, pip or composer steps', () =
       github: (repoId) => openRunnerGithub(repos, repoId, { fetch: github.fetch }),
       now: () => T0,
       correlationId: () => RUN_ID,
-      latest,
+      latest: () => Promise.resolve(latest),
     })
     return { runner, requests: github.requests }
   }
@@ -324,6 +325,63 @@ describe('GithubActionsRunner.dispatch with go, uv, pip or composer steps', () =
     await current.runner.dispatch({ repo: harbor, plan: mixedPlan(true, true), kind: 'majors' })
     const sent = await sentDispatch(current.requests)
     expect(sent.risky.map((s) => s.packageManager)).toEqual(['go'])
+  })
+
+  describe('through the service as production builds it', () => {
+    /** The service with nothing replaced: the latest release comes from the fake GitHub. */
+    function serviceWith(release: string, pinned: string) {
+      const github = fakeGithub([
+        { path: '/repos/Shironex/hinomi/releases/latest', reply: { body: { tag_name: release } } },
+        {
+          path: `/repos/Shironex/hinomi/commits/${release}`,
+          reply: { body: { sha: LATEST.sha } },
+        },
+        {
+          path: `/repos/Shironex/hinomi/contents/.github/workflows/fix.yml?ref=${LATEST.sha}`,
+          reply: { body: { type: 'file' } },
+        },
+        { path: '/repos/kestrel-co/harbor', reply: repoReply('Kestrel-Co', 'Harbor', 'private') },
+        { path: CALLER, reply: fileReply(renderCallerWorkflow({ sha: pinned })) },
+        { method: 'POST', path: DISPATCHES, reply: accepted },
+      ])
+      const repo = repos.repos.setRunner(harbor.id, { enabled: true })!
+      const service = createFixRunService({
+        repositories: repos,
+        fetch: github.fetch,
+        now: () => T0,
+      })
+      return { service, repo, requests: github.requests }
+    }
+
+    /** The mixed plan as the repo's latest, which is the one the service dispatches. */
+    function latestMixedPlan() {
+      const mixed = mixedPlan()
+      repos.fixPlans.save({ ...mixed.plan, scanRunId: repos.scanRuns.start('manual', T0).id }, T0)
+    }
+
+    it('sends them to a caller on a release that takes them, as its status says', async () => {
+      latestMixedPlan()
+      const { service, repo, requests } = serviceWith('v0.4.0', LATEST.sha)
+      expect((await service.status(repo)).caller).toMatchObject({
+        state: 'current',
+        takesNewerPackageManagers: true,
+      })
+      expect(await service.dispatch(repo.id)).toMatchObject({ kind: 'created' })
+      const sent = await sentDispatch(requests)
+      expect(sent.steps.map((s) => s.packageManager)).toEqual(['pnpm', 'pnpm', 'go'])
+    })
+
+    it('leaves them out while the latest release predates them, as its status says', async () => {
+      latestMixedPlan()
+      const { service, repo, requests } = serviceWith('v0.3.0', LATEST.sha)
+      expect((await service.status(repo)).caller).toMatchObject({
+        state: 'current',
+        takesNewerPackageManagers: false,
+      })
+      expect(await service.dispatch(repo.id)).toMatchObject({ kind: 'created' })
+      const sent = await sentDispatch(requests)
+      expect(sent.steps.map((s) => s.packageManager)).toEqual(['pnpm', 'pnpm'])
+    })
   })
 })
 

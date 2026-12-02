@@ -35,7 +35,11 @@ import {
 } from './runner-payload.js'
 import { MAJORS_BRANCH, renderMajorsPrBody } from './runner-majors.js'
 import { renderFixPrBody } from './runner-pr.js'
-import { renderCallerWorkflow } from './runner-setup.js'
+import {
+  NEWER_PACKAGE_MANAGERS_RELEASE,
+  releaseTakesNewerPackageManagers,
+  renderCallerWorkflow,
+} from './runner-setup.js'
 import { FIX_RUN_BRANCHES } from './fix-runs.js'
 
 // Fictional repos of the kestrel-co org and made up packages only.
@@ -1106,5 +1110,17 @@ describe('renderCallerWorkflow and the majors agent', () => {
     expect(text).toContain(
       '    secrets:\n      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}\n',
     )
+  })
+})
+
+describe('releaseTakesNewerPackageManagers', () => {
+  it('takes the release that brought go, uv, pip and composer steps and every later one', () => {
+    expect(NEWER_PACKAGE_MANAGERS_RELEASE).toBe('v0.4.0')
+    for (const tag of ['v0.4.0', 'v0.4.1', 'v0.10.0', 'v1.0.0']) {
+      expect(releaseTakesNewerPackageManagers(tag)).toBe(true)
+    }
+    for (const tag of ['v0.3.0', 'v0.3.9', 'v0.4.0-rc.1', '0.4.0', '', null, undefined]) {
+      expect(releaseTakesNewerPackageManagers(tag)).toBe(false)
+    }
   })
 })

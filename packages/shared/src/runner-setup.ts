@@ -21,6 +21,29 @@ export const FIX_WORKFLOW = 'Shironex/hinomi/.github/workflows/fix.yml'
 export const LATEST_FIX_WORKFLOW: { sha: string; version: string } | null = null
 
 /**
+ * The first release whose reusable workflow takes go, uv, pip and composer steps
+ * (NEWER_PACKAGE_MANAGERS). A caller pinned to the latest release gets them only when that
+ * release is this one or later: a server built before the release (main, a dev build) would
+ * otherwise send them to callers pinned to an older release, whose workflow refuses the whole
+ * dispatch on the first one.
+ */
+export const NEWER_PACKAGE_MANAGERS_RELEASE = 'v0.4.0'
+
+const RELEASE_TAG = /^v(\d+)\.(\d+)\.(\d+)$/
+
+/** Whether a release tag (`v0.4.0`) is NEWER_PACKAGE_MANAGERS_RELEASE or later. */
+export function releaseTakesNewerPackageManagers(version: string | null | undefined): boolean {
+  const have = RELEASE_TAG.exec(version ?? '')
+  const need = RELEASE_TAG.exec(NEWER_PACKAGE_MANAGERS_RELEASE)
+  if (!have || !need) return false
+  for (const i of [1, 2, 3]) {
+    const diff = Number(have[i]) - Number(need[i])
+    if (diff !== 0) return diff > 0
+  }
+  return true
+}
+
+/**
  * The workflow_dispatch inputs Hinomi sends. The caller workflow declares exactly these and
  * hands them to the reusable workflow: `run_id` (the fix run's correlation id, also in the
  * run name), `plan` (the encoded FixDispatchV1) and `encoding` (`json` or `gzip-base64`).
@@ -243,6 +266,12 @@ export const runnerCallerSchema = z.object({
   passesAgentSecret: z.boolean().optional(),
   /** The caller workflow to copy, pinned to the latest release SHA (or a placeholder). */
   template: z.string(),
+  /**
+   * The workflow the file runs takes go, uv, pip and composer steps: it is pinned to the latest
+   * release (`current`) and that release is NEWER_PACKAGE_MANAGERS_RELEASE or later. The server
+   * sends those steps to a GitHub Actions caller only then. Absent from an older server.
+   */
+  takesNewerPackageManagers: z.boolean().optional(),
 })
 export type RunnerCaller = z.infer<typeof runnerCallerSchema>
 

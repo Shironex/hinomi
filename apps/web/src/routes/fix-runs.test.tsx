@@ -462,14 +462,19 @@ describe('go, uv, pip and composer steps and the runner that would take them', (
     for (const row of rows) expect(row).toHaveTextContent('Held back: runner too old')
   })
 
-  it('puts the safe one in the fix PR once the caller is on the latest release', async () => {
+  it('puts the safe one in the fix PR once the caller is on a release that takes it', async () => {
     wideScreen()
     const runner = runnerFor(repoId)!
     fixtureApi({
       [`GET /repos/${repoId}/plan`]: withGo,
       [`GET /repos/${repoId}/runner`]: {
         ...runner,
-        caller: { ...runner.caller, state: 'current', outdated: false },
+        caller: {
+          ...runner.caller,
+          state: 'current',
+          outdated: false,
+          takesNewerPackageManagers: true,
+        },
       },
     })
     await renderApp(`/fix-runs?sel=plan-${repoId}`)
@@ -478,6 +483,28 @@ describe('go, uv, pip and composer steps and the runner that would take them', (
       expect(rowOf('example.dev/heron/codec')[0]).toHaveTextContent('In the fix PR'),
     )
     expect(rowOf('example.dev/heron/codec')[1]).toHaveTextContent('Risky, listed only')
+  })
+
+  it('holds them back for a caller on a latest release that predates them', async () => {
+    wideScreen()
+    const runner = runnerFor(repoId)!
+    fixtureApi({
+      [`GET /repos/${repoId}/plan`]: withGo,
+      [`GET /repos/${repoId}/runner`]: {
+        ...runner,
+        caller: {
+          ...runner.caller,
+          state: 'current',
+          outdated: false,
+          takesNewerPackageManagers: false,
+        },
+      },
+    })
+    await renderApp(`/fix-runs?sel=plan-${repoId}`)
+    await screen.findByRole('list', { name: 'Plan steps' })
+    await waitFor(() =>
+      expect(rowOf('example.dev/heron/codec')[0]).toHaveTextContent('Held back: runner too old'),
+    )
   })
 
   it('counts only what the runner takes in the fix dialog', async () => {
