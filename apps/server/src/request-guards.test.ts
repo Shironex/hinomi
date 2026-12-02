@@ -149,6 +149,80 @@ describe('cross-site writes on /api', () => {
   })
 })
 
+describe('behind a plain HTTP proxy that rewrites Host (nginx `Host $proxy_host`)', () => {
+  const NGINX = '172.20.0.9'
+  // nginx forwards to http://hinomi:3000 and sends that as Host; the browser is on hinomi.lan.
+  const write = (origin = 'http://hinomi.lan') =>
+    api.app.request(
+      TOKEN_PATH,
+      { method: 'POST', headers: { host: 'hinomi:3000', origin } },
+      fromPeer(NGINX),
+    )
+
+  it('refuses browser writes with no setting, while reads pass', async () => {
+    api = createTestApi()
+    expect((await write()).status).toBe(403)
+    const read = await api.app.request(
+      '/api/settings/mcp',
+      { headers: { host: 'hinomi:3000', origin: 'http://hinomi.lan' } },
+      fromPeer(NGINX),
+    )
+    expect(read.status).toBe(200)
+  })
+
+  it('accepts an Origin listed in HINOMI_ALLOWED_HOSTS', async () => {
+    api = createTestApi({ allowedHosts: ['hinomi.lan'] })
+    expect((await write()).status).toBe(201)
+    expect((await write('https://hinomi.lan')).status).toBe(201)
+    expect((await write('http://other.lan')).status).toBe(403)
+  })
+
+  it('takes subdomain patterns, and an entry with a port matches that port only', async () => {
+    api = createTestApi({ allowedHosts: ['*.home.example', 'hinomi.lan:8080'] })
+    expect((await write('http://hinomi.home.example')).status).toBe(201)
+    expect((await write('http://hinomi.lan:8080')).status).toBe(201)
+    expect((await write('http://hinomi.lan')).status).toBe(403)
+  })
+
+  it('does not count `*` or the built in names as page origins', async () => {
+    api = createTestApi({ allowedHosts: ['*'] })
+    expect((await write()).status).toBe(403)
+    expect((await write('http://100.64.0.9:3000')).status).toBe(403)
+  })
+
+  it('also works with the public address, which curl can set without an Origin', async () => {
+    api = createTestApi()
+    const set = await api.app.request(
+      '/api/notifications/settings',
+      {
+        method: 'PATCH',
+        headers: { host: 'hinomi:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ publicBaseUrl: 'http://hinomi.lan' }),
+      },
+      fromPeer(NGINX),
+    )
+    expect(set.status).toBe(200)
+    expect((await write()).status).toBe(201)
+  })
+
+  it('also works with nginx listed as a trusted proxy and X-Forwarded-Host set', async () => {
+    api = createTestApi({ access: { isTrustedProxy: createIpMatcher([NGINX]) } })
+    const res = await api.app.request(
+      TOKEN_PATH,
+      {
+        method: 'POST',
+        headers: {
+          host: 'hinomi:3000',
+          origin: 'http://hinomi.lan',
+          'x-forwarded-host': 'hinomi.lan',
+        },
+      },
+      fromPeer(NGINX),
+    )
+    expect(res.status).toBe(201)
+  })
+})
+
 describe('the webhook receivers', () => {
   it('take a signed GitHub delivery whatever its Host, Origin or Sec-Fetch-Site', async () => {
     api = createTestApi()

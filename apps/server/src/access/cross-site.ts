@@ -1,7 +1,8 @@
 // Cross-site write protection for the API. Hinomi has no login, so a page on another site that
 // the user visits could otherwise send form posts or body-less fetches to state-changing routes
-// (it cannot read the answers, but the change is made). Browsers mark every request with where
-// it came from; command line and server-to-server callers send neither header and pass.
+// (it cannot read the answers, but the change is made). Browsers send Origin on every such
+// request, and Sec-Fetch-Site on secure origins; command line and server-to-server callers send
+// neither header and pass.
 
 /** Methods that change something. GET, HEAD and OPTIONS are never refused here. */
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -24,6 +25,8 @@ export interface CrossSiteOptions {
    * X-Forwarded-Host describe the origin the browser used.
    */
   trustedProxy: boolean
+  /** An Origin whose host the operator listed in HINOMI_ALLOWED_HOSTS (see hosts.ts). */
+  listedOrigin?: (origin: string) => boolean
 }
 
 export type CrossSiteVerdict = { ok: true } | { ok: false; reason: string }
@@ -53,13 +56,17 @@ export function ownOrigin(req: CrossSiteRequest, trustedProxy: boolean): string 
 }
 
 /**
- * Refuses a state-changing request a browser sent from another site:
- * 1. Sec-Fetch-Site, when sent, decides: `same-origin` and `none` pass; `cross-site` and
- *    `same-site` (a sibling subdomain, a different port or scheme) are refused. Browsers set
- *    it and page script cannot change it, and the browser compares scheme, host and port
- *    itself, which is exact behind a proxy that ends TLS.
- * 2. Without it (an older browser), an Origin header must be the public base URL's origin or
- *    the request's own origin. `Origin: null` (a sandboxed frame, a file) is refused.
+ * Refuses a state-changing request a browser sent from another site. Two paths, both primary:
+ * 1. Sec-Fetch-Site decides when it is there: `same-origin` and `none` pass; `cross-site` and
+ *    `same-site` (a sibling subdomain, a different port or scheme) are refused. Browsers send
+ *    it only to secure origins (https, or http on localhost), page script cannot change it,
+ *    and the browser compares scheme, host and port itself, which stays exact behind a proxy
+ *    that ends TLS.
+ * 2. The Origin check is the main path over plain HTTP (`http://<tailnet-ip>:3000`, a LAN
+ *    name), where browsers send no Sec-Fetch-* at all. Do not treat it as a legacy fallback:
+ *    removing it leaves plain HTTP installs open. Origin must be the public base URL's origin,
+ *    the request's own origin, or a name listed in HINOMI_ALLOWED_HOSTS (for a proxy that
+ *    rewrites Host). `Origin: null` (a sandboxed frame, a file) is refused.
  * 3. Neither header: not a browser, so it passes.
  * DNS rebinding makes a hostile page look same-origin; the Host allowlist handles that.
  */
@@ -78,5 +85,6 @@ export function checkCrossSite(req: CrossSiteRequest, options: CrossSiteOptions)
   const base = options.publicBaseUrl()
   if (base && originOf(base) === origin) return { ok: true }
   if (ownOrigin(req, options.trustedProxy) === origin) return { ok: true }
+  if (options.listedOrigin?.(origin)) return { ok: true }
   return { ok: false, reason: 'the Origin is not this Hinomi' }
 }

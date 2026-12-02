@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createHostAllowlist, hostnameOf, isIpLiteral, parseHostPattern } from './hosts.js'
+import {
+  createHostAllowlist,
+  createListedOriginCheck,
+  hostnameOf,
+  isIpLiteral,
+  parseHostPattern,
+} from './hosts.js'
 
 // Every host here is fictional (example.dev) or a documentation address.
 
@@ -35,8 +41,13 @@ describe('parseHostPattern', () => {
     expect(parseHostPattern('hinomi.example.dev:3000')).toEqual({
       kind: 'exact',
       hostname: 'hinomi.example.dev',
+      port: '3000',
     })
-    expect(parseHostPattern('*.Example.dev')).toEqual({ kind: 'subdomains', domain: 'example.dev' })
+    expect(parseHostPattern('*.Example.dev')).toEqual({
+      kind: 'subdomains',
+      domain: 'example.dev',
+      port: null,
+    })
     expect(parseHostPattern('*')).toEqual({ kind: 'any' })
   })
 
@@ -64,5 +75,21 @@ describe('createHostAllowlist', () => {
     expect(allowed('evil.example.dev')).toEqual({ ok: false, hostname: 'evil.example.dev' })
     expect(allowed('bad host')).toEqual({ ok: false, hostname: null })
     expect(allowed(undefined)).toEqual({ ok: true })
+  })
+})
+
+describe('createListedOriginCheck', () => {
+  it('matches explicit entries only, with their port when they name one', () => {
+    const listed = createListedOriginCheck(['hinomi.lan', '*.home.example', 'nas.lan:8080', '*'])
+    expect(listed('http://hinomi.lan')).toBe(true)
+    expect(listed('https://hinomi.lan:8443')).toBe(true)
+    expect(listed('http://a.home.example')).toBe(true)
+    expect(listed('http://home.example')).toBe(false)
+    expect(listed('http://nas.lan:8080')).toBe(true)
+    expect(listed('http://nas.lan')).toBe(false)
+    expect(listed('http://evil.example.dev')).toBe(false)
+    expect(listed('http://203.0.113.7')).toBe(false)
+    expect(listed('http://localhost:5173')).toBe(false)
+    expect(listed('file://hinomi.lan')).toBe(false)
   })
 })
