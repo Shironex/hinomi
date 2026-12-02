@@ -149,7 +149,7 @@ const envSchema = z.object({
     if (invalid !== undefined) {
       ctx.addIssue({
         code: 'custom',
-        message: `HINOMI_ALLOWED_HOSTS: "${invalid}" is not a host name (write hinomi.example.dev, *.example.dev or *, without a scheme or path)`,
+        message: `"${invalid}" is not a host name (write hinomi.example.dev, *.example.dev or *, without a scheme or path)`,
       })
       return z.NEVER
     }

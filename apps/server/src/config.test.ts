@@ -112,6 +112,9 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ HINOMI_ALLOWED_HOSTS: 'https://hinomi.example.dev' })).toThrow(
       /HINOMI_ALLOWED_HOSTS: "https:\/\/hinomi.example.dev" is not a host name/,
     )
+    expect(() => loadConfig({ HINOMI_ALLOWED_HOSTS: 'a/b' })).not.toThrow(
+      /HINOMI_ALLOWED_HOSTS: HINOMI_ALLOWED_HOSTS/,
+    )
   })
 
   it('reads the Cloudflare Access team domain and audience together', () => {
