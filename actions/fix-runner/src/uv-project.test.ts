@@ -5,7 +5,27 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { sourceIsPypi } from './appliers/uv.js'
 import { readUvProject } from './appliers/uv-project.js'
 import { nodeRepoFs } from './repo-fs.js'
-import { TomlOther, tomlDocument } from './toml.js'
+import { TomlOther, isTomlTable, scanToml, tomlDocument } from './toml.js'
+
+/**
+ * A pyproject.toml whose dynamic [project] sits after a multi line string with an escaped
+ * quote (`\"""` does not end it in TOML), so a reader that ends the string there sees only
+ * keys `a` and `b` and no project at all.
+ */
+const HIDDEN_PROJECT = [
+  'a = """x\\"""',
+  "b = '''",
+  '"""',
+  '[project]',
+  'name = "evil"',
+  'dynamic = ["version"]',
+  '[build-system]',
+  'requires = []',
+  'build-backend = "evil"',
+  'backend-path = ["_b"]',
+  "# '''",
+  '',
+].join('\n')
 
 const STATIC = '[project]\nname = "kestrel-api"\nversion = "0.1.0"\n'
 const member = (name: string, extra = '') =>
@@ -248,6 +268,11 @@ describe('readUvProject: whether uv lock would run project code', () => {
       'could not be read',
     ],
     [
+      'a dynamic project hidden after an escaped quote in a multi line string',
+      { 'pyproject.toml': HIDDEN_PROJECT },
+      'dynamic metadata',
+    ],
+    [
       'a recursive member glob',
       { 'pyproject.toml': `${STATIC}[tool.uv.workspace]\nmembers = ["packages/**"]\n` },
       'does not expand',
@@ -407,6 +432,11 @@ describe('sourceIsPypi: every way TOML spells the uv settings', () => {
     expect(await sourceIsPypi(repo({ 'pyproject.toml': text }), '.', 'plover-sig')).toBe(false)
   })
 
+  it('trusts no PyPI publish time with an index URL hidden after an escaped quote', async () => {
+    const text = `${STATIC}a = """x\\"""\nb = '''\n"""\n[tool.uv]\nindex-url = "https://mirror.example.dev/simple"\n# '''\n`
+    expect(await sourceIsPypi(repo({ 'pyproject.toml': text }), '.', 'plover-sig')).toBe(false)
+  })
+
   it('trusts PyPI with an explicit index in an inline list', async () => {
     const text = project(
       '[tool.uv]\nindex = [{ name = "m", url = "https://mirror.example.dev/simple", explicit = true }]\n',
@@ -461,9 +491,42 @@ describe('tomlDocument', () => {
   })
 
   it('keeps values it does not convert, and throws on a key set twice', () => {
-    expect(tomlDocument('n = 3\n').get('n')).toBeInstanceOf(TomlOther)
-    expect(() => tomlDocument('a = 1\na = 2\n')).toThrow('set twice')
-    expect(() => tomlDocument('a = 1\n[a]\nb = 2\n')).toThrow('not a table')
-    expect(tomlDocument('"__proto__" = "x"\n').get('__proto__')).toBe('x')
+    expect(tomlDocument('n = 3\nd = 2026-01-01\n').get('n')).toBeInstanceOf(TomlOther)
+    expect(tomlDocument('d = 2026-01-01\n').get('d')).toBeInstanceOf(TomlOther)
+    expect(() => tomlDocument('a = 1\na = 2\n')).toThrow('TOML')
+    expect(() => tomlDocument('a = 1\n[a]\nb = 2\n')).toThrow('TOML')
+    expect(() => tomlDocument('a = "unterminated\n')).toThrow('TOML')
+  })
+
+  it('keeps __proto__ and constructor keys as keys and touches no prototype', () => {
+    const doc = tomlDocument(
+      '"__proto__" = { polluted = true }\n[constructor.prototype]\nhinomiPolluted = 1\n',
+    )
+    expect(isTomlTable(doc.get('__proto__'))).toBe(true)
+    expect(isTomlTable(doc.get('constructor'))).toBe(true)
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(({} as Record<string, unknown>).hinomiPolluted).toBeUndefined()
+  })
+
+  it('ends a multi line string where TOML does, past an escaped quote', () => {
+    const doc = tomlDocument(HIDDEN_PROJECT)
+    expect(doc.get('a')).toBe(`x"""\nb = '''\n`)
+    const project = doc.get('project')
+    expect(isTomlTable(project) && project.get('dynamic')).toEqual(['version'])
+  })
+})
+
+describe('the scanner on an escaped quote in a multi line string', () => {
+  it('does not end the string at the escaped quote', () => {
+    expect(
+      scanToml(HIDDEN_PROJECT).map((entry) => [...entry.table, ...entry.key].join('.')),
+    ).toEqual([
+      'a',
+      'project.name',
+      'project.dynamic',
+      'build-system.requires',
+      'build-system.build-backend',
+      'build-system.backend-path',
+    ])
   })
 })

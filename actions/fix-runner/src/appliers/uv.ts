@@ -5,7 +5,7 @@ import type { FixDispatchStep } from '@hinomi/shared'
 import type { Command } from '../exec.js'
 import { PYPI_API } from '../registry.js'
 import type { RepoFs } from '../repo-fs.js'
-import { isTomlTable, scalarValue, scanInlineTable, scanToml } from '../toml.js'
+import { isTomlTable, tomlDocument } from '../toml.js'
 import type { Applier, EditOutcome, ProjectContext } from './types.js'
 import { readUvProject, sourcesOf, type UvProjectFile } from './uv-project.js'
 
@@ -42,31 +42,25 @@ export interface LockedPythonPackage {
   registry: string | null
 }
 
-/** Every `[[package]]` of a uv.lock with its registry. */
+/** Every `[[package]]` of a uv.lock with its registry. Throws when the lock is not TOML. */
 export function uvLockPackages(text: string): LockedPythonPackage[] {
-  const blocks = new Map<number, Partial<LockedPythonPackage>>()
-  for (const entry of scanToml(text)) {
-    if (!entry.arrayTable || entry.table.join('.') !== 'package' || entry.key.length !== 1) continue
-    const block = blocks.get(entry.tableIndex) ?? { registry: null }
-    const field = entry.key[0]
-    if (field === 'name' || field === 'version') {
-      const value = scalarValue(text, entry)
-      if (typeof value === 'string')
-        block[field] = field === 'name' ? normalizePypiName(value) : value
-    } else if (field === 'source') {
-      const registry = scanInlineTable(text, entry.start, entry.end).find(
-        (inner) => inner.key.join('.') === 'registry',
-      )
-      const value = registry ? scalarValue(text, registry) : null
-      block.registry = typeof value === 'string' ? value : null
-    }
-    blocks.set(entry.tableIndex, block)
-  }
-  return [...blocks.values()].flatMap((block) =>
-    block.name && block.version
-      ? [{ name: block.name, version: block.version, registry: block.registry ?? null }]
-      : [],
-  )
+  const packages = tomlDocument(text).get('package')
+  if (!Array.isArray(packages)) return []
+  return packages.flatMap((block) => {
+    if (!isTomlTable(block)) return []
+    const name = block.get('name')
+    const version = block.get('version')
+    if (typeof name !== 'string' || typeof version !== 'string') return []
+    const source = block.get('source')
+    const registry = isTomlTable(source) ? source.get('registry') : undefined
+    return [
+      {
+        name: normalizePypiName(name),
+        version,
+        registry: typeof registry === 'string' ? registry : null,
+      },
+    ]
+  })
 }
 
 async function lockedPackages(ctx: ProjectContext, name: string): Promise<LockedPythonPackage[]> {
