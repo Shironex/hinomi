@@ -1,6 +1,12 @@
 import { currentTime } from '@hinomi/shared'
 import type { MiddlewareHandler } from 'hono'
-import { checkCrossSite, createHostAllowlist, parseIp, type AccessOptions } from './access/index.js'
+import {
+  checkCrossSite,
+  createHostAllowlist,
+  createListedOriginCheck,
+  parseIp,
+  type AccessOptions,
+} from './access/index.js'
 import { errorBody } from './api/http.js'
 import { remoteAddress } from './api/routes/access.js'
 import type { Logger } from './log.js'
@@ -33,7 +39,8 @@ function fromTrustedProxy(peer: string | undefined, access: AccessOptions): bool
 
 /**
  * Refuses a Host header Hinomi is not known by with 421. Passes without a look at the Host:
- * - a request from a trusted proxy, which routes by Host before it forwards anything;
+ * - a request from a trusted proxy, which routes by Host before it forwards anything (so
+ *   listing a peer in HINOMI_TRUSTED_PROXIES also turns this check off for it);
  * - a request with a Cloudflare Access token that verifies, which only Cloudflare's edge adds
  *   for this application (a rebinding page reaches the origin directly, without one).
  */
@@ -69,6 +76,7 @@ export function hostGuard(options: RequestGuardOptions): MiddlewareHandler {
 
 /** Refuses a state-changing API request a browser sent from another site, with 403. */
 export function crossSiteGuard(options: RequestGuardOptions): MiddlewareHandler {
+  const listedOrigin = createListedOriginCheck(options.allowedHosts)
   let lastLogged = Number.NEGATIVE_INFINITY
   return async (c, next) => {
     const verdict = checkCrossSite(
@@ -76,6 +84,7 @@ export function crossSiteGuard(options: RequestGuardOptions): MiddlewareHandler 
       {
         publicBaseUrl: options.publicBaseUrl,
         trustedProxy: fromTrustedProxy(remoteAddress(c), options.access),
+        listedOrigin,
       },
     )
     if (verdict.ok) return next()

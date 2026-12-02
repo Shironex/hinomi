@@ -28,18 +28,60 @@ export function isIpLiteral(hostname: string): boolean {
 
 /** One HINOMI_ALLOWED_HOSTS entry: a host name, `*.` and a domain for its subdomains, or `*`. */
 export type HostPattern =
-  { kind: 'any' } | { kind: 'exact'; hostname: string } | { kind: 'subdomains'; domain: string }
+  | { kind: 'any' }
+  | { kind: 'exact'; hostname: string; port: string | null }
+  | { kind: 'subdomains'; domain: string; port: string | null }
 
-/** Parses one entry. A port is accepted and ignored. Null when the entry is not a host. */
+/** The port written in a host value (`hinomi.lan:8080`), or null when there is none. */
+function portOf(value: string): string | null {
+  try {
+    return new URL(`http://${value.trim()}`).port || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Parses one entry. The Host check ignores the port; the port is kept for the Origin check (an
+ * entry with a port matches an Origin on that port only). Null when the entry is not a host.
+ */
 export function parseHostPattern(entry: string): HostPattern | null {
   const text = entry.trim().toLowerCase()
   if (text === '*') return { kind: 'any' }
   if (text.startsWith('*.')) {
     const domain = hostnameOf(text.slice(2))
-    return domain && !isIpLiteral(domain) ? { kind: 'subdomains', domain } : null
+    return domain && !isIpLiteral(domain)
+      ? { kind: 'subdomains', domain, port: portOf(text.slice(2)) }
+      : null
   }
   const hostname = hostnameOf(text)
-  return hostname ? { kind: 'exact', hostname } : null
+  return hostname ? { kind: 'exact', hostname, port: portOf(text) } : null
+}
+
+/**
+ * The Origin check for names the operator listed in HINOMI_ALLOWED_HOSTS: an Origin whose host
+ * is an explicit entry (`hinomi.lan`, `*.lan.example.dev`; with a port, on that port only).
+ * Only explicit entries count: `*` and the built in names (IP literals, localhost, ...) do not,
+ * since they say nothing about which page origins the operator uses. It is needed when a proxy
+ * rewrites Host (nginx's default `Host $proxy_host`), so the request's own origin no longer
+ * matches the browser's. A rebinding page controls neither this list nor which name its own
+ * Origin carries, so it gains nothing here.
+ */
+export function createListedOriginCheck(allowedHosts: readonly string[]) {
+  const patterns = allowedHosts
+    .map(parseHostPattern)
+    .filter((p): p is Exclude<HostPattern, { kind: 'any' }> => p !== null && p.kind !== 'any')
+  return (origin: string): boolean => {
+    let url: URL
+    try {
+      url = new URL(origin)
+    } catch {
+      return false
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+    const hostname = url.hostname.replace(/\.$/, '')
+    return patterns.some((p) => (p.port === null || p.port === url.port) && matches(p, hostname))
+  }
 }
 
 function matches(pattern: HostPattern, hostname: string): boolean {
@@ -56,7 +98,9 @@ function matches(pattern: HostPattern, hostname: string): boolean {
  * - a single label name (`hinomi`, a MagicDNS short name): it resolves only through the local
  *   search domain, which a website does not control;
  * - `*.ts.net`: Tailscale names (MagicDNS and `tailscale serve`), in a zone only Tailscale
- *   writes, never pointed at an address of an attacker's choosing.
+ *   writes. A tailnet name resolves only inside its tailnet; a public Funnel name points at
+ *   Tailscale's relays and serves only HTTPS on fixed ports, so a page rebound to your server
+ *   fails the TLS name check before it can read anything.
  */
 export function isAlwaysAllowedHost(hostname: string): boolean {
   return (

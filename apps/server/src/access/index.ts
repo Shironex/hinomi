@@ -23,6 +23,7 @@ export {
 } from './cross-site.js'
 export {
   createHostAllowlist,
+  createListedOriginCheck,
   hostnameOf,
   isAlwaysAllowedHost,
   isIpLiteral,
