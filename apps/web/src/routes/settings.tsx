@@ -7,6 +7,7 @@ import {
   IconLock,
   IconPalette,
   IconPlug,
+  IconTerminal2,
   IconServer2,
   IconShieldCheck,
   IconShieldHalf,
@@ -16,6 +17,7 @@ import {
 } from '@tabler/icons-react'
 import { AccessCallout } from '@/components/access-callout'
 import { AboutSection } from '@/components/settings/about-section'
+import { AgentsSection } from '@/components/settings/agents-section'
 import { ChecksSection } from '@/components/settings/checks-section'
 import { MappingSection } from '@/components/settings/mapping-section'
 import { NotificationsSection } from '@/components/settings/notifications-section'
@@ -53,6 +55,7 @@ const SECTIONS: readonly SectionMeta[] = [
   { key: 'mapping', label: 'Repo mapping', icon: IconPlug },
   { key: 'webhook', label: 'GitHub webhook', icon: IconWebhook },
   { key: 'runner', label: 'Webhook runner', icon: IconSend },
+  { key: 'agents', label: 'Agents', icon: IconTerminal2 },
   { key: 'access', label: 'Access', icon: IconLock },
   { key: 'appearance', label: 'Appearance', icon: IconPalette },
   { key: 'about', label: 'About', icon: IconInfoCircle },
@@ -181,6 +184,17 @@ function SectionDetail({
           intro="For fix plans that should run on your own CI or build box. Hinomi posts the plan, the external runner applies it, pushes the branch and reports back. Pick it per repo under Fix runs."
         >
           <WebhookRunnerSection />
+        </SettingsSection>
+      )
+    case 'agents':
+      return (
+        <SettingsSection
+          id="settings-agents"
+          title="Agents"
+          note="Optional"
+          intro="An MCP endpoint for coding agents such as Claude Code and Codex: they can ask which deployed repos carry which advisories and what to bump. Read only, behind a token you generate here."
+        >
+          <AgentsSection />
         </SettingsSection>
       )
     case 'access':

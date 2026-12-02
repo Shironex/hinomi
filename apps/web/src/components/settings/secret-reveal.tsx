@@ -8,12 +8,15 @@ export function SecretReveal({
   secret,
   where,
   testId,
+  stored = 'Hinomi keeps it encrypted and cannot show it again.',
   onDone,
 }: {
   secret: string
   /** Where to paste it, after "Paste it into": "the webhook secret in GitHub". */
   where: string
   testId: string
+  /** How Hinomi keeps it, the sentence before "Paste it into". */
+  stored?: string
   onDone: () => void
 }) {
   const [copied, setCopied] = useState(false)
@@ -26,8 +29,7 @@ export function SecretReveal({
     <Callout variant="warn" icon={IconKey} title="Shown once. Copy it now.">
       <div className="flex flex-col gap-2.5 pt-1">
         <span>
-          Hinomi keeps it encrypted and cannot show it again. Paste it into {where}, then close
-          this.
+          {stored} Paste it into {where}, then close this.
         </span>
         <span className="flex max-w-full items-center gap-1 rounded-md border border-border bg-card py-0.5 pr-0.5 pl-2.5">
           <code

@@ -11,6 +11,7 @@ import {
   sourcesQuery,
 } from '@/lib/settings-api'
 import { guardsQuery, overridesQuery } from '@/lib/guards-api'
+import { mcpSettingsQuery } from '@/lib/mcp-api'
 import { versionQuery } from '@/lib/queries'
 import { useTheme } from '@/lib/theme'
 import { versionLabel } from '@/lib/version'
@@ -25,6 +26,7 @@ export type SettingsSectionKey =
   | 'mapping'
   | 'webhook'
   | 'runner'
+  | 'agents'
   | 'access'
   | 'appearance'
   | 'about'
@@ -56,6 +58,7 @@ export function useSectionSummaries(): Partial<Record<SettingsSectionKey, string
   const deployments = useQuery(deploymentsQuery)
   const webhook = useQuery(githubWebhookQuery)
   const runner = useQuery(webhookRunnerQuery)
+  const mcp = useQuery(mcpSettingsQuery)
   const version = useQuery(versionQuery)
   const guards = useQuery(guardsQuery)
   const overrides = useQuery(overridesQuery)
@@ -138,6 +141,17 @@ export function useSectionSummaries(): Partial<Record<SettingsSectionKey, string
         : r.url
           ? 'URL set, needs a secret'
           : 'Not configured'
+  }
+
+  if (mcp.data) {
+    const m = mcp.data
+    out.agents = m.enabled
+      ? m.lastUsedAt
+        ? `On, last used ${formatRelative(m.lastUsedAt)}`
+        : 'On, not used yet'
+      : m.tokenSet
+        ? 'Token set, off'
+        : 'Off'
   }
 
   if (access) out.access = accessLabel(access)
