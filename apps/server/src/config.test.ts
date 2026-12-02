@@ -103,6 +103,17 @@ describe('loadConfig', () => {
     )
   })
 
+  it('reads HINOMI_ALLOWED_HOSTS as a comma separated list of host names', () => {
+    expect(loadConfig({}).allowedHosts).toEqual([])
+    expect(
+      loadConfig({ HINOMI_ALLOWED_HOSTS: 'hinomi.home.example, *.lan.example.dev,,nas:3000' })
+        .allowedHosts,
+    ).toEqual(['hinomi.home.example', '*.lan.example.dev', 'nas:3000'])
+    expect(() => loadConfig({ HINOMI_ALLOWED_HOSTS: 'https://hinomi.example.dev' })).toThrow(
+      /HINOMI_ALLOWED_HOSTS: "https:\/\/hinomi.example.dev" is not a host name/,
+    )
+  })
+
   it('reads the Cloudflare Access team domain and audience together', () => {
     expect(
       loadConfig({ HINOMI_CF_ACCESS_TEAM_DOMAIN: 'kestrel-co', HINOMI_CF_ACCESS_AUD: 'aud-tag' })

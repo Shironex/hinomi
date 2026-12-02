@@ -43,6 +43,9 @@ log.warn(
 if (config.trustedProxies.length > 0) {
   log.info('access: trusting forwarded headers', { proxies: config.trustedProxies })
 }
+if (config.allowedHosts.length > 0) {
+  log.info('access: allowed hosts', { hosts: config.allowedHosts })
+}
 if (config.cfAccess)
   log.info('access: verifying Cloudflare Access tokens', {
     teamDomain: config.cfAccess.teamDomain,
@@ -188,6 +191,7 @@ const app = createApp({
     localRunner,
   },
   mcp,
+  allowedHosts: config.allowedHosts,
   access: {
     ...(config.trustedProxies.length > 0 && {
       isTrustedProxy: createIpMatcher(config.trustedProxies),

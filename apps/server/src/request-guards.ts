@@ -1,18 +1,25 @@
 import { currentTime } from '@hinomi/shared'
 import type { MiddlewareHandler } from 'hono'
-import { checkCrossSite, parseIp, type AccessOptions } from './access/index.js'
+import { checkCrossSite, createHostAllowlist, parseIp, type AccessOptions } from './access/index.js'
 import { errorBody } from './api/http.js'
 import { remoteAddress } from './api/routes/access.js'
 import type { Logger } from './log.js'
 
-// The request guards of a login-less Hinomi, as Hono middleware: the cross-site check on the
-// API's state-changing routes. The pure checks live in access/.
+// The two request guards of a login-less Hinomi, as Hono middleware: the Host allowlist against
+// DNS rebinding (every route but the webhook receivers) and the cross-site check on the API's
+// state-changing routes. The pure checks live in access/.
 
+/** Refused Host names logged per process, so a scanner cannot fill the log. */
+const MAX_LOGGED_HOSTS = 100
+/** Longest Host value written to the log. */
+const MAX_LOGGED_HOST_LENGTH = 200
 /** A refused cross-site request is logged at most this often; a hostile page may send many. */
 const CROSS_SITE_LOG_EVERY_MS = 60_000
 
 export interface RequestGuardOptions {
   access: AccessOptions
+  /** HINOMI_ALLOWED_HOSTS entries, validated by the config. */
+  allowedHosts: readonly string[]
   /** The public base URL (Settings, Notifications), read on demand. */
   publicBaseUrl: () => string | null
   log: Logger
@@ -22,6 +29,42 @@ export interface RequestGuardOptions {
 function fromTrustedProxy(peer: string | undefined, access: AccessOptions): boolean {
   const ip = parseIp(peer)
   return ip !== null && access.isTrustedProxy?.(ip) === true
+}
+
+/**
+ * Refuses a Host header Hinomi is not known by with 421. Passes without a look at the Host:
+ * - a request from a trusted proxy, which routes by Host before it forwards anything;
+ * - a request with a Cloudflare Access token that verifies, which only Cloudflare's edge adds
+ *   for this application (a rebinding page reaches the origin directly, without one).
+ */
+export function hostGuard(options: RequestGuardOptions): MiddlewareHandler {
+  const allowed = createHostAllowlist(options)
+  const logged = new Set<string>()
+  return async (c, next) => {
+    const verdict = allowed(c.req.header('host'))
+    if (verdict.ok) return next()
+    if (fromTrustedProxy(remoteAddress(c), options.access)) return next()
+    const token = c.req.header('cf-access-jwt-assertion')?.trim()
+    if (token && options.access.cfAccess) {
+      const result = await options.access.cfAccess.verify(token)
+      if (result.status === 'valid') return next()
+    }
+    const host = (verdict.hostname ?? c.req.header('host') ?? '').slice(0, MAX_LOGGED_HOST_LENGTH)
+    if (!logged.has(host) && logged.size < MAX_LOGGED_HOSTS) {
+      logged.add(host)
+      options.log.warn(
+        'access: refused a request for a Host Hinomi is not known by (DNS rebinding guard). If you reach Hinomi at this name, add it to HINOMI_ALLOWED_HOSTS',
+        { host },
+      )
+    }
+    return c.json(
+      errorBody(
+        'host_not_allowed',
+        'This host name is not allowed. Add it to HINOMI_ALLOWED_HOSTS if you reach Hinomi by it.',
+      ),
+      421,
+    )
+  }
 }
 
 /** Refuses a state-changing API request a browser sent from another site, with 403. */

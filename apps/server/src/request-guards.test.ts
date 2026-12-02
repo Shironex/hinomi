@@ -1,10 +1,23 @@
-import { GITHUB_WEBHOOK_PATH, RUNNER_CALLBACK_PATH } from '@hinomi/shared'
-import { afterEach, describe, expect, it } from 'vitest'
-import { createIpMatcher } from './access/index.js'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { GITHUB_WEBHOOK_PATH, RUNNER_CALLBACK_PATH, nowMs } from '@hinomi/shared'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { createCfAccessVerifier, createIpMatcher } from './access/index.js'
+import {
+  accessClaims,
+  AUDIENCE,
+  certsFetch,
+  createSigner,
+  TEAM_DOMAIN,
+  type TestSigner,
+} from './access/testing.js'
 import { createTestApi } from './api/testing.js'
+import { createApp } from './app.js'
 import { signGithubPayload } from './webhook/index.js'
 
-// The cross-site check on the API's state-changing routes, through the whole app. Every host and address is fictional (example.dev, TEST-NET).
+// The Host allowlist (DNS rebinding) and the cross-site check on the API's state-changing
+// routes, through the whole app. Every host and address is fictional (example.dev, TEST-NET).
 
 const PROXY = '172.20.0.5'
 const TAILNET_PEER = '100.64.0.7'
@@ -173,5 +186,116 @@ describe('the webhook receivers', () => {
       body: '{}',
     })
     expect(['host_not_allowed', 'cross_site_request']).not.toContain(await codeOf(res))
+  })
+})
+
+describe('Host allowlist', () => {
+  let dir: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'hinomi-hosts-'))
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><title>hinomi</title>')
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  const get = (path: string, host: string, peer = TAILNET_PEER, headers = {}) =>
+    api.app.request(path, { headers: { host, ...headers } }, fromPeer(peer))
+
+  it('refuses a rebinding Host on the API, /mcp and the SPA with 421, and logs it once', async () => {
+    api = createTestApi()
+    const res = await get('/api/settings/mcp', 'evil.example.dev:3000')
+    expect(res.status).toBe(421)
+    expect(await res.json()).toEqual({
+      error: {
+        code: 'host_not_allowed',
+        message:
+          'This host name is not allowed. Add it to HINOMI_ALLOWED_HOSTS if you reach Hinomi by it.',
+      },
+    })
+    expect((await get('/mcp', 'evil.example.dev')).status).toBe(421)
+    // A trailing dot is the same name.
+    expect((await get('/api/health', 'evil.example.dev.')).status).toBe(421)
+    const warnings = api.logger.lines.filter((l) => l.message.includes('HINOMI_ALLOWED_HOSTS'))
+    expect(warnings).toEqual([
+      expect.objectContaining({ level: 'warn', data: { host: 'evil.example.dev' } }),
+    ])
+
+    const spa = createApp({ webDistDir: dir })
+    expect((await spa.request('/findings', { headers: { host: 'evil.example.dev' } })).status).toBe(
+      421,
+    )
+  })
+
+  it.each([
+    ['an IPv4 literal with a port', '100.64.0.5:3000'],
+    ['an IPv6 literal', '[2001:db8::1]:3000'],
+    ['localhost', 'localhost:3000'],
+    ['a .localhost name', 'hinomi.localhost:5173'],
+    ['a single label name (MagicDNS short name)', 'hinomi:3000'],
+    ['a Tailscale name', 'hinomi.tail1234.ts.net'],
+  ])('allows %s without a setting', async (_, host) => {
+    api = createTestApi()
+    expect((await get('/api/health', host)).status).toBe(200)
+  })
+
+  it('allows the public base URL host, whatever the port', async () => {
+    api = createTestApi()
+    expect((await get('/api/health', 'hinomi.example.dev')).status).toBe(421)
+    await api.call('PATCH', '/notifications/settings', {
+      publicBaseUrl: 'https://hinomi.example.dev',
+    })
+    expect((await get('/api/health', 'hinomi.example.dev')).status).toBe(200)
+    expect((await get('/api/health', 'HINOMI.example.dev:443')).status).toBe(200)
+  })
+
+  it('allows the names in HINOMI_ALLOWED_HOSTS, with subdomain patterns', async () => {
+    api = createTestApi({ allowedHosts: ['hinomi.home.example', '*.lan.example.dev'] })
+    expect((await get('/api/health', 'hinomi.home.example:3000')).status).toBe(200)
+    expect((await get('/api/health', 'nas.lan.example.dev')).status).toBe(200)
+    expect((await get('/api/health', 'lan.example.dev')).status).toBe(421)
+    expect((await get('/api/health', 'other.example.dev')).status).toBe(421)
+  })
+
+  it('turns off with HINOMI_ALLOWED_HOSTS=*', async () => {
+    api = createTestApi({ allowedHosts: ['*'] })
+    expect((await get('/api/health', 'anything.example.dev')).status).toBe(200)
+  })
+
+  it('leaves Host routing to a trusted proxy', async () => {
+    api = createTestApi({ access: { isTrustedProxy: createIpMatcher([PROXY]) } })
+    expect((await get('/api/health', 'hinomi.example.dev', PROXY)).status).toBe(200)
+    expect((await get('/api/health', 'hinomi.example.dev', TAILNET_PEER)).status).toBe(421)
+  })
+
+  it('passes a request without a Host header (not a browser)', async () => {
+    api = createTestApi()
+    expect((await api.app.request('/api/health')).status).toBe(200)
+  })
+
+  describe('behind Cloudflare Access', () => {
+    let signer: TestSigner
+    beforeAll(async () => {
+      signer = await createSigner()
+    })
+
+    it('allows the public hostname when the Access token verifies', async () => {
+      api = createTestApi({
+        access: {
+          cfAccess: createCfAccessVerifier({
+            teamDomain: TEAM_DOMAIN,
+            audience: AUDIENCE,
+            fetch: certsFetch(() => [signer.jwk]).fetch,
+          }),
+        },
+      })
+      const good = await signer.sign(accessClaims(nowMs()))
+      const ok = await get('/api/health', 'hinomi.example.dev', '172.18.0.3', {
+        'cf-access-jwt-assertion': good,
+      })
+      expect(ok.status).toBe(200)
+      const forged = await get('/api/health', 'hinomi.example.dev', '172.18.0.3', {
+        'cf-access-jwt-assertion': `${good}x`,
+      })
+      expect(forged.status).toBe(421)
+    })
   })
 })

@@ -109,6 +109,7 @@ export function createTestApi({
   updates,
   support,
   guards,
+  allowedHosts,
   access,
 }: {
   withSecret?: boolean
@@ -118,6 +119,8 @@ export function createTestApi({
   updates?: ApiOptions['updates']
   support?: ApiOptions['support']
   guards?: ApiOptions['guards']
+  /** HINOMI_ALLOWED_HOSTS entries. */
+  allowedHosts?: string[]
   /** Trusted proxies and the Cloudflare Access verifier. */
   access?: AccessOptions
 } = {}) {
@@ -236,6 +239,7 @@ export function createTestApi({
       ...(guards && { guards }),
     },
     mcp,
+    ...(allowedHosts && { allowedHosts }),
     ...(access && { access }),
   })
 
