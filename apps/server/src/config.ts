@@ -2,7 +2,12 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { readBuildInfo, type BuildInfo } from './version/build-info.js'
-import { createIpMatcher, InvalidCidrError, normalizeTeamDomain } from './access/index.js'
+import {
+  createIpMatcher,
+  InvalidCidrError,
+  normalizeTeamDomain,
+  parseHostPattern,
+} from './access/index.js'
 
 export interface Config {
   host: string
@@ -26,6 +31,12 @@ export interface Config {
    * state is worked out. Empty: every forwarded header is ignored.
    */
   trustedProxies: string[]
+  /**
+   * HINOMI_ALLOWED_HOSTS: Host names allowed on top of the built in ones (IP literals,
+   * localhost, single label names, *.ts.net) and the public base URL's host. `*.example.dev`
+   * allows subdomains, `*` turns the check off.
+   */
+  allowedHosts: string[]
   /** Team domain (https origin) and audience to verify Cloudflare Access tokens; null when unset. */
   cfAccess: { teamDomain: string; audience: string } | null
   /**
@@ -129,6 +140,21 @@ const envSchema = z.object({
     }
     return entries
   }),
+  HINOMI_ALLOWED_HOSTS: optionalString.transform((value, ctx) => {
+    const entries = (value ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+    const invalid = entries.find((entry) => parseHostPattern(entry) === null)
+    if (invalid !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `HINOMI_ALLOWED_HOSTS: "${invalid}" is not a host name (write hinomi.example.dev, *.example.dev or *, without a scheme or path)`,
+      })
+      return z.NEVER
+    }
+    return entries
+  }),
   HINOMI_CF_ACCESS_TEAM_DOMAIN: optionalString.transform((value, ctx) => {
     if (value === undefined) return undefined
     const origin = normalizeTeamDomain(value)
@@ -197,6 +223,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secretKey: parsed.HINOMI_SECRET_KEY,
     shutdownTimeoutMs: parsed.HINOMI_SHUTDOWN_TIMEOUT_SECONDS * 1000,
     trustedProxies: parsed.HINOMI_TRUSTED_PROXIES,
+    allowedHosts: parsed.HINOMI_ALLOWED_HOSTS,
     cfAccess:
       parsed.HINOMI_CF_ACCESS_TEAM_DOMAIN && parsed.HINOMI_CF_ACCESS_AUD
         ? { teamDomain: parsed.HINOMI_CF_ACCESS_TEAM_DOMAIN, audience: parsed.HINOMI_CF_ACCESS_AUD }

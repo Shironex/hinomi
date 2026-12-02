@@ -18,7 +18,7 @@ import { accessRoutes, remoteAddress } from './api/routes/access.js'
 import { silentLogger, type Logger } from './log.js'
 import { mcpSettingsRoutes, type McpEndpoint } from './mcp/index.js'
 import { readNotifySettings } from './notify/index.js'
-import { crossSiteGuard, type RequestGuardOptions } from './request-guards.js'
+import { crossSiteGuard, hostGuard, type RequestGuardOptions } from './request-guards.js'
 import {
   describeBuild,
   readBuildInfo,
@@ -41,6 +41,11 @@ export interface AppOptions {
   updates?: Pick<UpdateChecker, 'available' | 'check'>
   /** The optional MCP endpoint at /mcp and its settings under /api/settings/mcp. Needs `api`. */
   mcp?: McpEndpoint
+  /**
+   * HINOMI_ALLOWED_HOSTS: Host names allowed on top of the built in ones and the public base
+   * URL's host (see access/hosts.ts). Other Host headers are refused with 421.
+   */
+  allowedHosts?: readonly string[]
 }
 
 /** Files that must always be revalidated so a new build, and its service worker, is seen at once. */
@@ -65,6 +70,7 @@ export function createApp({
   build = readBuildInfo({}),
   updates,
   mcp: mcpOption,
+  allowedHosts = [],
 }: AppOptions = {}) {
   const app = new Hono()
   const onError = errorHandler(apiOptions?.log ?? log)
@@ -72,6 +78,7 @@ export function createApp({
   const repositories = apiOptions?.repositories
   const guards: RequestGuardOptions = {
     access,
+    allowedHosts,
     publicBaseUrl: () =>
       repositories ? readNotifySettings(repositories.settings).publicBaseUrl : null,
     log: apiOptions?.log ?? log,
@@ -84,6 +91,11 @@ export function createApp({
   // The webhook runner's callback, for the same reasons: results outgrow the body limit.
   const callback = apiOptions?.webhookRunner?.receiver
   if (callback) app.post(RUNNER_CALLBACK_PATH, (c) => callback.handle(c.req.raw))
+
+  // Every other route refuses a Host Hinomi is not known by (DNS rebinding). Registered after
+  // the two receivers above, which answer before it runs: GitHub and a runner call them by the
+  // public tunnel or funnel name, and they check a signature of their own.
+  app.use('*', hostGuard(guards))
 
   // The MCP endpoint for agents: its own token check and body cap, so it sits outside /api. It
   // is always routed, so a server without it, or with it off, answers 404 here too.

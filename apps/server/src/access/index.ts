@@ -21,3 +21,13 @@ export {
   type CrossSiteRequest,
   type CrossSiteVerdict,
 } from './cross-site.js'
+export {
+  createHostAllowlist,
+  hostnameOf,
+  isAlwaysAllowedHost,
+  isIpLiteral,
+  parseHostPattern,
+  type HostAllowlistOptions,
+  type HostPattern,
+  type HostVerdict,
+} from './hosts.js'
