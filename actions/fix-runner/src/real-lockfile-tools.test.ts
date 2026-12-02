@@ -590,6 +590,32 @@ describe('real uv lock: metadata and workspaces in the shapes TOML allows', () =
   )
 
   it.skipIf(!available('uv') || !available('python3'))(
+    'refuses a dynamic project hidden after an escaped quote, and never runs the backend',
+    async () => {
+      await scenario(
+        '.',
+        (wheels) => ({
+          'pyproject.toml': `[project]\nname = "kestrel-api"\nversion = "0.1.0"\ndependencies = ${DEPS}\n\n${FIND_LINKS(wheels)}`,
+        }),
+        // TOML reads `\\"""` as an escaped quote, so the string runs on to the next `"""`.
+        (wheels) => ({
+          'pyproject.toml': `a = """x\\"""\nb = '''\n"""\n[project]\nname = "kestrel-api"\ndynamic = ["version"]\ndependencies = ${DEPS}\n\n${EVIL_BACKEND}\n${FIND_LINKS(wheels)}# '''\n`,
+        }),
+        async (root, env, marker) => {
+          const result = await lockStep(root, env, 'uv.lock')
+          expect(existsSync(marker)).toBe(false)
+          expect(result.steps.map((s) => [s.status, s.reason])).toEqual([
+            ['skipped', 'manual_specifier'],
+          ])
+          expect(result.steps[0]?.detail).toContain('dynamic metadata')
+          expect(result.lockUnchanged).toBe(true)
+        },
+      )
+    },
+    120_000,
+  )
+
+  it.skipIf(!available('uv') || !available('python3'))(
     'refuses a member whose workspace root above it is dynamic, and never runs the root backend',
     async () => {
       const member = (wheels: string) =>

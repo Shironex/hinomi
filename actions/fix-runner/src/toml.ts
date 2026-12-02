@@ -1,11 +1,12 @@
+import { parse as parseToml, TomlDate } from 'smol-toml'
 import { FixRunnerError } from './errors.js'
 
 // Just enough TOML for Cargo.toml, Cargo.lock, .cargo/config.toml and uv's files: a scanner
 // that walks the tables and key/value pairs of a document and reports where each value sits in
 // the text, so an edit replaces those characters only and leaves comments, order and layout as
-// they were. tomlDocument turns the same walk into nested tables for code that reads settings
-// and must see every way TOML can spell a key. Values are not converted beyond plain strings
-// and booleans.
+// they were. Values are not converted beyond plain strings and booleans. Code that reads
+// settings and must see what TOML really means uses tomlDocument instead, which parses with a
+// conforming parser rather than this scanner.
 
 export interface TomlEntry {
   /** Header of the table the pair is in, e.g. `['target', 'cfg(unix)', 'dependencies']`. */
@@ -91,7 +92,19 @@ class Scanner {
     const quote = this.peek()
     const triple = this.text.startsWith(quote.repeat(3), this.i)
     if (triple) {
-      const close = this.text.indexOf(quote.repeat(3), this.i + 3)
+      // A multi line basic string reads `\"` as an escaped quote, so `\"""` does not close it;
+      // a literal one has no escapes.
+      let close = -1
+      for (let j = this.i + 3; j < this.text.length; j++) {
+        if (quote === '"' && this.text[j] === '\\') {
+          j++
+          continue
+        }
+        if (this.text.startsWith(quote.repeat(3), j)) {
+          close = j
+          break
+        }
+      }
       if (close === -1) this.fail('unterminated string')
       this.i = close + 3
       // A closing run may hold up to two more quotes that belong to the string.
@@ -230,7 +243,7 @@ export function scalarValue(text: string, entry: TomlEntry): string | boolean | 
 // ---------------------------------------------------------------------------
 // The document as data
 
-/** A value Hinomi does not convert (numbers, dates, multi line or escaped strings). */
+/** A value Hinomi does not convert (numbers, dates). */
 export class TomlOther {
   constructor(readonly raw: string) {}
 }
@@ -242,111 +255,35 @@ export type TomlValue = string | boolean | TomlValue[] | TomlTable | TomlOther
 export const isTomlTable = (value: TomlValue | undefined): value is TomlTable =>
   value instanceof Map
 
-/**
- * The table at `path` under `root`, created when missing. A path through an array of tables
- * goes into its last table, as a `[a.b]` header after `[[a]]` does. Throws when a part of the
- * path already holds something else.
- */
-function tableAt(root: TomlTable, path: readonly string[]): TomlTable {
-  let table = root
-  for (const part of path) {
-    let next = table.get(part)
-    if (next === undefined) {
-      next = new Map()
-      table.set(part, next)
-    }
-    if (Array.isArray(next)) next = next.at(-1)
-    if (!isTomlTable(next)) throw new FixRunnerError(`TOML: ${path.join('.')} is not a table`)
-    table = next
-  }
-  return table
-}
-
-/** Sets a dotted key in `table`, creating the tables on the way. Throws on a key set twice. */
-function setPath(table: TomlTable, key: readonly string[], value: TomlValue) {
-  const last = key.at(-1)
-  if (last === undefined) throw new FixRunnerError('TOML: empty key')
-  const parent = tableAt(table, key.slice(0, -1))
-  if (parent.has(last)) throw new FixRunnerError(`TOML: ${key.join('.')} is set twice`)
-  parent.set(last, value)
-}
-
-/** The value that spans `text[start, end)`. */
-function valueAt(text: string, start: number, end: number): TomlValue {
-  const raw = text.slice(start, end)
-  if (raw === 'true') return true
-  if (raw === 'false') return false
-  const c = raw[0]
-  if (c === '"' || c === "'") return decodeString(raw) ?? new TomlOther(raw)
-  if (c === '{') {
+function fromParsed(value: unknown): TomlValue {
+  if (typeof value === 'string' || typeof value === 'boolean') return value
+  if (Array.isArray(value)) return value.map(fromParsed)
+  if (typeof value === 'object' && value !== null && !(value instanceof TomlDate)) {
     const table: TomlTable = new Map()
-    for (const entry of scanInlineTable(text, start, end)) {
-      setPath(table, entry.key, valueAt(text, entry.start, entry.end))
+    for (const key of Object.keys(value)) {
+      table.set(key, fromParsed((value as Record<string, unknown>)[key]))
     }
     return table
   }
-  if (c === '[') {
-    const s = new Scanner(text.slice(0, end))
-    s.i = start + 1
-    const items: TomlValue[] = []
-    for (;;) {
-      s.skipBlank()
-      if (s.i >= end) s.fail('unterminated array')
-      if (s.peek() === ']') return items
-      if (s.peek() === ',') {
-        s.i++
-        continue
-      }
-      const itemStart = s.i
-      s.skipValue()
-      items.push(valueAt(text, itemStart, s.i))
-    }
-  }
-  return new TomlOther(raw)
+  return new TomlOther(String(value))
 }
 
 /**
- * A TOML document as nested tables, with every way TOML spells a key folded together: a
- * `[project]` header, a top level `project.name = ...` dotted key and an inline
- * `project = { name = ... }` all give the same `project` table. Throws FixRunnerError when
- * the document is malformed or sets a key twice, so a caller can refuse what it cannot read.
+ * A TOML document as nested tables, read by a conforming TOML 1.0 parser (smol-toml), so every
+ * way TOML spells a key folds together (`[project]`, `project.name = ...`, an inline
+ * `project = { ... }`) and strings end where TOML says they do. The parser builds null
+ * prototype objects, which are copied into Maps. Throws FixRunnerError when the document is
+ * malformed or sets a key twice, so a caller can refuse what it cannot read.
  */
 export function tomlDocument(text: string): TomlTable {
-  const s = new Scanner(text)
-  const root: TomlTable = new Map()
-  let table = root
-  for (;;) {
-    s.skipBlank()
-    if (s.i >= text.length) return root
-    if (s.peek() === '[') {
-      const arrayTable = text[s.i + 1] === '['
-      s.i += arrayTable ? 2 : 1
-      const path = s.key()
-      if (!text.startsWith(arrayTable ? ']]' : ']', s.i)) s.fail('expected ] after a table name')
-      s.i += arrayTable ? 2 : 1
-      s.endLine()
-      if (arrayTable) {
-        const parent = tableAt(root, path.slice(0, -1))
-        const name = path.at(-1) ?? ''
-        const list = parent.get(name) ?? []
-        if (!Array.isArray(list)) {
-          throw new FixRunnerError(`TOML: ${path.join('.')} is not an array of tables`)
-        }
-        table = new Map()
-        list.push(table)
-        parent.set(name, list)
-      } else {
-        table = tableAt(root, path)
-      }
-      continue
-    }
-    const key = s.key()
-    if (s.peek() !== '=') s.fail('expected =')
-    s.i++
-    s.skipSpaces()
-    const start = s.i
-    s.skipValue()
-    setPath(table, key, valueAt(text, start, s.i))
-    s.endLine()
+  let parsed: unknown
+  try {
+    parsed = parseToml(text)
+  } catch (error) {
+    const message = error instanceof Error ? (error.message.split('\n')[0] ?? '') : ''
+    throw new FixRunnerError(`TOML: ${message}`, { cause: error })
   }
+  const doc = fromParsed(parsed)
+  if (!isTomlTable(doc)) throw new FixRunnerError('TOML: the document is not a table')
+  return doc
 }
