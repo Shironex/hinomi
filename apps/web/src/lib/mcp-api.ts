@@ -26,15 +26,28 @@ export const generateMcpToken = () => api.post(`${BASE}/token`, generateMcpToken
 export const revokeMcpToken = () =>
   request(`${BASE}/token`, mcpSettingsSchema, { method: 'DELETE' })
 
-/** The environment variable the Codex config reads the token from. */
-const TOKEN_ENV = 'HINOMI_MCP_TOKEN'
+/** The environment variable both agent configs read the token from. */
+export const TOKEN_ENV = 'HINOMI_MCP_TOKEN'
 
-/** The commands that connect Claude Code and Codex, with the token when it was just made. */
-export function connectCommands(endpoint: string, token: string | null) {
-  const value = token ?? '<token>'
+/**
+ * How Claude Code and Codex connect. The token goes only into an environment variable, read at a
+ * silent prompt, so it never lands in a command line (shell history) or a config file. Both
+ * configs reference the variable: Claude Code expands `${VAR}` in `.mcp.json` headers, Codex
+ * reads `bearer_token_env_var`.
+ */
+export function connectCommands(endpoint: string) {
+  const claudeConfig = {
+    mcpServers: {
+      hinomi: {
+        type: 'http',
+        url: endpoint,
+        headers: { Authorization: `Bearer \${${TOKEN_ENV}}` },
+      },
+    },
+  }
   return {
-    claude: `claude mcp add --transport http hinomi ${endpoint} --header "Authorization: Bearer ${value}"`,
-    codexEnv: `export ${TOKEN_ENV}=${value}`,
+    env: `read -rs ${TOKEN_ENV} && export ${TOKEN_ENV}`,
+    claudeConfig: JSON.stringify(claudeConfig, null, 2),
     codexConfig: `[mcp_servers.hinomi]\nurl = "${endpoint}"\nbearer_token_env_var = "${TOKEN_ENV}"`,
   }
 }

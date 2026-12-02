@@ -52,7 +52,7 @@ describe('settings: agents', () => {
     expect(region.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument()
   })
 
-  it('generates a token, shows it once and puts it in the commands until dismissed', async () => {
+  it('generates a token, shows it once and clears it from memory when dismissed', async () => {
     let settings = mcpFor('agents-new')
     const api = mockApi(
       routesFor('agents-new', {
@@ -64,21 +64,42 @@ describe('settings: agents', () => {
       }),
     )
     const user = userEvent.setup()
-    await renderApp('/settings?sel=agents')
+    const { queryClient } = await renderApp('/settings?sel=agents')
     const region = await agentsRegion()
     await user.click(await region.findByRole('button', { name: 'Generate token' }))
     expect(await region.findByTestId('mcp-token')).toHaveTextContent(MCP_TOKEN)
     expect(region.getByText(/keeps only a hash/)).toBeInTheDocument()
     expect(api.called('POST', '/settings/mcp/token')).toHaveLength(1)
-    const withToken = connectCommands(`${window.location.origin}/mcp`, MCP_TOKEN)
-    expect(region.getByText(withToken.claude)).toBeInTheDocument()
     expect(region.getByRole('switch', { name: 'Serve the MCP endpoint' })).toBeEnabled()
+    const heldToken = () =>
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .some((m) => JSON.stringify(m.state.data ?? null).includes(MCP_TOKEN))
+    expect(heldToken()).toBe(true)
     await user.click(region.getByRole('button', { name: 'I copied it' }))
     expect(region.queryByTestId('mcp-token')).not.toBeInTheDocument()
-    expect(region.queryByText(withToken.claude)).not.toBeInTheDocument()
-    expect(
-      region.getByText(connectCommands(`${window.location.origin}/mcp`, null).claude),
-    ).toBeInTheDocument()
+    expect(region.queryByText(new RegExp(MCP_TOKEN))).not.toBeInTheDocument()
+    await waitFor(() => expect(heldToken()).toBe(false))
+  })
+
+  it('shows configs that read the token from an environment variable, never inline', async () => {
+    mockApi(routesFor('agents-on'))
+    await renderApp('/settings?sel=agents')
+    const region = await agentsRegion()
+    const commands = connectCommands(`${window.location.origin}/mcp`)
+    expect(await region.findByText(commands.env)).toBeInTheDocument()
+    expect(commands.env).toBe('read -rs HINOMI_MCP_TOKEN && export HINOMI_MCP_TOKEN')
+    expect(JSON.parse(commands.claudeConfig)).toEqual({
+      mcpServers: {
+        hinomi: {
+          type: 'http',
+          url: `${window.location.origin}/mcp`,
+          headers: { Authorization: 'Bearer ${HINOMI_MCP_TOKEN}' },
+        },
+      },
+    })
+    expect(commands.codexConfig).toContain('bearer_token_env_var = "HINOMI_MCP_TOKEN"')
   })
 
   it('asks before revoking the token', async () => {

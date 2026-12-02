@@ -66,6 +66,8 @@ function AgentsPanels({ settings }: { settings: McpSettingsDto }) {
   const toggle = useMutation({ mutationFn: updateMcpSettings, onSuccess: save })
   const generate = useMutation({
     mutationFn: generateMcpToken,
+    // Dropped from the mutation cache as soon as it is reset, so the token is not kept around.
+    gcTime: 0,
     onSuccess: (data) => {
       setConfirming(null)
       setToken(data.token)
@@ -84,7 +86,7 @@ function AgentsPanels({ settings }: { settings: McpSettingsDto }) {
   const { enabled, tokenSet } = settings
   const shownEnabled = toggle.isPending ? (toggle.variables?.enabled ?? enabled) : enabled
   const endpoint = `${window.location.origin}${settings.path}`
-  const commands = connectCommands(endpoint, token)
+  const commands = connectCommands(endpoint)
 
   const enableSub = !tokenSet
     ? 'Generate a token first. Every request has to carry it.'
@@ -182,8 +184,12 @@ function AgentsPanels({ settings }: { settings: McpSettingsDto }) {
               secret={token}
               testId="mcp-token"
               stored="Hinomi keeps only a hash of it and cannot show it again."
-              where="your agent's config with one of the commands below"
-              onDone={() => setToken(null)}
+              where="the HINOMI_MCP_TOKEN environment variable, as shown below"
+              onDone={() => {
+                setToken(null)
+                // The answer that held the token stays in the mutation until it is cleared.
+                generate.reset()
+              }}
             />
           ) : null}
         </SetRow>
@@ -219,15 +225,25 @@ function AgentsPanels({ settings }: { settings: McpSettingsDto }) {
               behind the same Tailscale or proxy protection. Never expose it alone.
             </span>
           </dd>
+          <dt className="text-muted-foreground">Token</dt>
+          <dd className="flex min-w-0 flex-col gap-1.5">
+            <CopyCommand command={commands.env} />
+            <span className="text-xs text-muted-foreground">
+              Paste the token at the silent prompt, so it stays out of your shell history. Keep it
+              in your shell profile or a secret store to have it in every session.
+            </span>
+          </dd>
           <dt className="text-muted-foreground">Claude Code</dt>
           <dd className="flex min-w-0 flex-col gap-1.5">
-            <CopyCommand command={commands.claude} />
+            <span className="text-xs text-muted-foreground">
+              Add this to <Mono>.mcp.json</Mono> in your project:
+            </span>
+            <CopyCommand command={commands.claudeConfig} multiline />
           </dd>
           <dt className="text-muted-foreground">Codex</dt>
           <dd className="flex min-w-0 flex-col gap-1.5">
-            <CopyCommand command={commands.codexEnv} />
             <span className="text-xs text-muted-foreground">
-              Then add this to <Mono>~/.codex/config.toml</Mono>:
+              Add this to <Mono>~/.codex/config.toml</Mono>:
             </span>
             <CopyCommand command={commands.codexConfig} multiline />
           </dd>
