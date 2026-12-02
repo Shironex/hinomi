@@ -7,6 +7,7 @@ import {
 } from '@hinomi/shared'
 import {
   ACCESS,
+  ago,
   CHANNELS,
   DEPLOYMENTS,
   FINDINGS,
@@ -22,6 +23,7 @@ import {
 import { MANUAL_DEPLOYMENTS, MANUAL_SOURCE } from './manual'
 import { REGISTRY_CREDENTIALS } from './registry-credentials'
 import { WEBHOOK_SECRET, isWebhookScenario, webhookFor, type WebhookScenario } from './webhook'
+import { MCP_TOKEN, isAgentsScenario, mcpFor, type AgentsScenario } from './mcp'
 import { guardNavCount, guardsResponseOf, overridesOf } from './guards'
 import { PLAN_REFS, RUNS, planFor, planRefFor, runFor, runnerFor, runsFor } from './fix-runs'
 import { FIXTURE_VERSION, versionFor } from './version'
@@ -42,10 +44,11 @@ import {
  * deployment list (see ./manual). The `webhook-*` scenarios are the
  * default instance with the GitHub webhook in one state (see ./webhook). The `runner-*` and
  * `local-off` scenarios are the default instance with the webhook runner in one state, or a
- * host without the local runner (see ./webhook-runner).
+ * host without the local runner (see ./webhook-runner). The `agents-*` scenarios are the default
+ * instance with the MCP endpoint in one state (see ./mcp).
  */
 export type FixtureScenario =
-  'default' | 'setup' | 'update' | 'manual' | WebhookScenario | RunnerScenario
+  'default' | 'setup' | 'update' | 'manual' | WebhookScenario | RunnerScenario | AgentsScenario
 
 export const isFixtureScenario = (value: string | null): value is FixtureScenario =>
   value === 'default' ||
@@ -53,7 +56,8 @@ export const isFixtureScenario = (value: string | null): value is FixtureScenari
   value === 'update' ||
   value === 'manual' ||
   isWebhookScenario(value) ||
-  isRunnerScenario(value)
+  isRunnerScenario(value) ||
+  isAgentsScenario(value)
 
 export interface FixtureReply {
   status: number
@@ -202,6 +206,16 @@ export function fixtureRoute(
     return ok({ secret: WEBHOOK_SECRET, settings: webhookFor(scenario) })
   }
 
+  if (method === 'POST' && path === '/settings/mcp/token') {
+    return {
+      status: 201,
+      body: {
+        token: MCP_TOKEN,
+        settings: { ...mcpFor(scenario), tokenSet: true, tokenCreatedAt: ago(0) },
+      },
+    }
+  }
+
   if (method === 'POST' && path === '/settings/webhook-runner/secret') {
     return { status: 201, body: { secret: RUNNER_SECRET, settings: webhookRunnerFor(scenario) } }
   }
@@ -305,6 +319,8 @@ export function fixtureRoute(
       return ok(webhookFor(scenario))
     case '/settings/webhook-runner':
       return ok(webhookRunnerFor(scenario))
+    case '/settings/mcp':
+      return ok(mcpFor(scenario))
     case '/scans':
       return ok({ items: setup ? [] : [LAST_SCAN] })
     case '/notifications/channels':
