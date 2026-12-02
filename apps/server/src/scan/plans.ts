@@ -115,7 +115,9 @@ const joinPath = (folder: string, path: string) =>
 /** The package manager a lockfile belongs to, `unknown` for anything else. */
 export function packageManagerOf(lockfile: string | null): PackageManager {
   if (lockfile === null) return 'unknown'
-  return LOCKFILE_MANAGERS[basename(lockfile)] ?? 'unknown'
+  const name = basename(lockfile)
+  // Own keys only: `constructor` or `__proto__` must not resolve through the prototype.
+  return Object.hasOwn(LOCKFILE_MANAGERS, name) ? (LOCKFILE_MANAGERS[name] ?? 'unknown') : 'unknown'
 }
 
 /**
@@ -137,7 +139,9 @@ const LOCKFILE_ECOSYSTEMS: Record<string, LockfileDependency['ecosystem']> = {
 }
 
 function lockfileEcosystem(ecosystem: string): LockfileDependency['ecosystem'] | null {
-  return LOCKFILE_ECOSYSTEMS[ecosystem] ?? null
+  return Object.hasOwn(LOCKFILE_ECOSYSTEMS, ecosystem)
+    ? (LOCKFILE_ECOSYSTEMS[ecosystem] ?? null)
+    : null
 }
 
 /** Package names as lockfiles store them: PyPI and Packagist names are case insensitive. */
