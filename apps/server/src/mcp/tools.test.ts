@@ -287,3 +287,76 @@ describe('secrets', () => {
     }
   })
 })
+
+describe('list caps', () => {
+  it('caps the packages and deployments of a big repo and says what was cut', async () => {
+    const api = createTestApi()
+    const source = api.repos.sources.create({
+      kind: 'coolify',
+      name: 'big',
+      baseUrl: 'https://coolify.example.dev',
+      token: 'coolify-token-fictional-0002',
+    })
+    const repo = api.repos.repos.upsert({
+      owner: 'kestrel-co',
+      name: 'monolith',
+      defaultBranch: 'main',
+    })
+    const apps = Array.from({ length: 55 }, (_, i) =>
+      api.repos.deployments.upsert(
+        {
+          sourceId: source.id,
+          externalId: `app-${i}`,
+          kind: 'application',
+          name: `monolith-${i}`,
+          domains: [],
+          reach: 'internal',
+          status: 'running:healthy',
+          repoId: repo.id,
+        },
+        T0,
+      ),
+    )
+    for (let i = 0; i < 205; i++) {
+      const advisory = api.repos.advisories.upsert({
+        advisoryKey: `GHSA-cap${String(i).padStart(3, '0')}-aaaa-0001`,
+        cveIds: [],
+        ecosystem: 'npm',
+        packageName: `pkg-${i}`,
+        severity: 'low',
+        firstPatchedVersion: '2.0.0',
+      })
+      api.repos.findings.observe(
+        {
+          kind: 'advisory',
+          image: true,
+          advisoryId: advisory.id,
+          deploymentId: apps[0]!.id,
+          repoId: repo.id,
+          installedVersion: '1.0.0',
+          evidence: {
+            imageScan: 'coolify',
+            imageRefs: ['registry.example.dev/monolith:1'],
+            scannedAt: null,
+            kev: false,
+            epss: null,
+            risk: null,
+            fixState: 'fixed',
+            packageType: 'npm',
+            ownerUuids: [],
+          },
+        },
+        T0,
+      )
+    }
+    const client = await connectClient(api, await enableMcp(api))
+    const out = await callTool(client, 'repo_findings', { repoId: repo.id, limit: 10 })
+    expect(out.total).toBe(205)
+    expect(out.packages).toHaveLength(200)
+    expect(out.deployments).toHaveLength(50)
+    expect(out.truncated).toEqual({ packages: 205, deployments: 55 })
+    // A list under its cap carries no truncated.
+    const first = (out.findings as Record<string, unknown>[])[0]
+    expect(first).not.toHaveProperty('truncated')
+  })
+})

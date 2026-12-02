@@ -22,7 +22,9 @@ const INSTRUCTIONS = `Hinomi joins deployed apps with the vulnerability advisori
 
 Typical flow: call list_repos (most urgent repo first), then for each repo call repo_findings to see which packages to bump and to which version, and finding for the full record of one finding.
 
-"Exposed" means a critical or high advisory in a runtime dependency of a repo that runs on a public deployment, not fixed, snoozed or accepted. Snoozed, accepted, fixed, dismissed upstream and already patched findings are left out of every list.`
+"Exposed" means a critical or high advisory in a runtime dependency of a repo that runs on a public deployment, not fixed, snoozed or accepted. Snoozed, accepted, fixed, dismissed upstream and already patched findings are left out of every list.
+
+Long lists inside a result are capped (for example 200 packages, 50 deployments). An object with a capped list has a "truncated" field naming each cut list with its full length.`
 
 const READ_ONLY = {
   readOnlyHint: true,
@@ -100,7 +102,7 @@ export function createHinomiMcpServer(deps: McpToolDeps, version: string): McpSe
     {
       title: 'Findings of one repo',
       description:
-        'The actionable advisory findings of one repo, most urgent first, and the same findings folded per package (what to bump). Each finding has its advisory ids (GHSA, CVE), severity, KEV and EPSS when known, package and ecosystem, installed version, first patched version (or noFix), the target version of the repo\'s fix plan when it has one, lockfile paths, direct or transitive when known, the deployments it reaches and its state. Name the repo by repoId or by repo ("owner/name"). Page findings with offset and nextOffset; packages always cover every matching finding.',
+        'The actionable advisory findings of one repo, most urgent first, and the same findings folded per package (what to bump). Each finding has its advisory ids (GHSA, CVE), severity, KEV and EPSS when known, package and ecosystem, installed version, first patched version (or noFix), the target version of the repo\'s fix plan when it has one, lockfile paths, direct or transitive when known, the deployments it reaches and its state. Name the repo by repoId or by repo ("owner/name"). Page findings with offset and nextOffset; packages cover every matching finding, not only the page, up to 200 packages (truncated says when more were cut).',
       inputSchema: z.object({
         repoId: z.number().int().positive().optional().describe('Repo id from list_repos.'),
         repo: z
