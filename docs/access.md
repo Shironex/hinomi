@@ -22,6 +22,51 @@ The optional [MCP endpoint](mcp.md) at `/mcp` is not meant to be public. It chec
 - `Tailscale-User-Login` is believed only from loopback (where `tailscale serve` connects from) or a trusted proxy. A tailnet client that sends it itself still shows as Tailscale, without a login.
 - A `Cf-Access-Jwt-Assertion` token that fails verification is ignored, so a forged token from a public address still shows as public. Without verification set up the header is reported as seen but not verified, never as protected.
 
+## Host names and cross-site requests
+
+Without a login, the network position is the only lock, so two checks keep a web page you visit elsewhere from using your browser as the key. Both answer in the API's normal error shape (see [api.md](api.md#conventions)).
+
+### Allowed hosts (DNS rebinding)
+
+A DNS rebinding page is served from a name its author controls, which then resolves to your Hinomi; the browser sends that name as the `Host` header and treats Hinomi's answers as the page's own. So Hinomi answers only Host names it is known by, and refuses the others with `421` and the code `host_not_allowed`, on every route (UI, `/api`, `/mcp`) except the two webhook receivers. Those are called by GitHub and the webhook runner by your public tunnel or funnel name and check a signature of their own.
+
+Allowed without a setting:
+
+| Host | Why it is safe |
+|---|---|
+| Any IP literal (`100.64.0.5:3000`, `[fd7a:115c:a1e0::1]`) | Rebinding needs a DNS name. A browser that sends an IP literal really dialed that address. |
+| `localhost`, `*.localhost` | Browsers resolve these to loopback themselves. |
+| A single label name (`hinomi`, a MagicDNS short name, a LAN host name) | It resolves only through your local search domain, which a website does not control. |
+| `*.ts.net` (MagicDNS and `tailscale serve` names) | Only Tailscale writes that zone, and a name in it never points at an address of a stranger's choosing. |
+| The host of the public address under Settings, Notifications | It is your own name. |
+
+Also passed without a look at the Host: requests from a proxy listed in `HINOMI_TRUSTED_PROXIES` (a reverse proxy routes by Host before it forwards anything; a proxy that forwards every Host to Hinomi should not be listed), and requests with a Cloudflare Access token that verifies (only Cloudflare's edge adds one, a rebinding page reaches the server directly).
+
+Any other name needs `HINOMI_ALLOWED_HOSTS`, comma separated. The port is ignored, `*.` allows every subdomain, and `*` turns the check off:
+
+```sh
+# A LAN name and a reverse proxy domain
+HINOMI_ALLOWED_HOSTS=hinomi.home.example,*.lan.example.dev
+```
+
+- **Tailscale by IP and port** (`http://100.x.y.z:3000`): nothing to do.
+- **MagicDNS** (`http://hinomi:3000`, `https://hinomi.<tailnet>.ts.net`): nothing to do.
+- **A LAN name** (`hinomi.home.example`, `nas.local`): add it to `HINOMI_ALLOWED_HOSTS`.
+- **A reverse proxy or tunnel host** (`hinomi.example.dev`): set it as the public address under Settings, Notifications, or list the proxy in `HINOMI_TRUSTED_PROXIES`, or add the name to `HINOMI_ALLOWED_HOSTS`.
+- **Cloudflare Access**: with `HINOMI_CF_ACCESS_TEAM_DOMAIN` and `HINOMI_CF_ACCESS_AUD` set, verified requests pass. Without them, set the public address or `HINOMI_ALLOWED_HOSTS`.
+
+Every refused name is logged once per start, as `access: refused a request for a Host Hinomi is not known by ... add it to HINOMI_ALLOWED_HOSTS` with the `host`. If you see your own name there, add it.
+
+### Cross-site writes
+
+A page on another site can send a form post or a body-less request to Hinomi without reading the answer, which is enough to rotate the MCP token or start a scan. So every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` is checked:
+
+1. `Sec-Fetch-Site`, which every current browser sends and page script cannot change, decides when it is there: `same-origin` and `none` pass, `cross-site` and `same-site` (a sibling subdomain, or the same name on another port or scheme) are refused.
+2. Without it (an older browser), an `Origin` must be the public address (scheme, host and port) or the origin the request was sent to: its `Host`, with the scheme of the connection, or `X-Forwarded-Proto` and `X-Forwarded-Host` from a trusted proxy. `Origin: null` is refused.
+3. A request with neither header is not from a browser (curl, scripts, a server) and passes.
+
+A refused request gets `403` with the code `cross_site_request`, and a warning is logged at most once a minute. Reads are never refused here: without CORS headers a page on another site cannot read the answer. The webhook receivers sit outside this check, and `/mcp` has [its own](mcp.md#what-is-checked-on-each-request). The SPA's own requests are same-origin; in development the Vite proxy keeps `Host: localhost:5173`, which matches the browser's `Origin`, so nothing is needed there either.
+
 ## Behind a Docker port mapping
 
 A common setup publishes the port only on the host's Tailscale address, for example `<tailscale-ip>:3000:3000` in compose or Coolify. What the app then sees as the client depends on how the connection enters the host. Tested on Docker Engine 29 with a dind host, a remote peer and a local client, with the userland proxy on and off:

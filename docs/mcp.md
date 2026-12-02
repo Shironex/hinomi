@@ -11,19 +11,31 @@ It is off by default. No tool changes Hinomi: nothing marks findings, starts sca
 3. Turn on **Serve the MCP endpoint**.
 4. Add the endpoint to your agent. Use the address you open Hinomi at, for example `https://hinomi.example.dev`.
 
-Claude Code:
+Both agents read the token from the `HINOMI_MCP_TOKEN` environment variable, so it never sits in a command line (and your shell history) or in a config file. Set it at a silent prompt and paste the token there:
 
 ```sh
-claude mcp add --transport http hinomi https://hinomi.example.dev/mcp --header "Authorization: Bearer <token>"
+read -rs HINOMI_MCP_TOKEN && export HINOMI_MCP_TOKEN
 ```
 
-Codex reads the token from an environment variable. Export it where Codex runs:
+In PowerShell: `$env:HINOMI_MCP_TOKEN = Read-Host -MaskInput`. To have it in every session, load it from your password manager's CLI or a file only you can read in your shell profile, rather than writing the token into the profile in clear.
 
-```sh
-export HINOMI_MCP_TOKEN=<token>
+Claude Code expands `${VAR}` in the `headers` of an MCP server config. Add the server to `.mcp.json` in your project:
+
+```json
+{
+  "mcpServers": {
+    "hinomi": {
+      "type": "http",
+      "url": "https://hinomi.example.dev/mcp",
+      "headers": { "Authorization": "Bearer ${HINOMI_MCP_TOKEN}" }
+    }
+  }
+}
 ```
 
-and add the server to `~/.codex/config.toml` (or a trusted project's `.codex/config.toml`):
+Avoid `claude mcp add ... --header "Authorization: Bearer <token>"`: the token would end up in your shell history and in `~/.claude.json`. Start Claude Code from a shell that has the variable; when it is missing, `claude mcp list` and `/mcp` warn and name it.
+
+Codex reads `bearer_token_env_var`. Add the server to `~/.codex/config.toml` (or a trusted project's `.codex/config.toml`):
 
 ```toml
 [mcp_servers.hinomi]
@@ -31,14 +43,14 @@ url = "https://hinomi.example.dev/mcp"
 bearer_token_env_var = "HINOMI_MCP_TOKEN"
 ```
 
-Settings, Agents shows both with your address filled in, and with the token in them while it is still shown.
+Settings, Agents shows the prompt and both configs with your address filled in. They never contain the token.
 
 ## Where it can be reached
 
 `/mcp` is on the main port, next to the UI, and needs the same protection: reach it over Tailscale or through your protected proxy, never expose it on its own. It is not served on `HINOMI_WEBHOOK_PORT`.
 
 - **Tailscale**: nothing to do. Agents on a tailnet device reach `http://<tailnet-address>:3000/mcp` or your `tailscale serve` HTTPS address like the browser does.
-- **Cloudflare Access**: Access asks for a browser login, which a command line agent cannot do. Give the agent a [service token](https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/) and an Access policy with the Service Auth action for that token, and send its two headers next to the bearer token (Claude Code: add `--header "CF-Access-Client-Id: <id>" --header "CF-Access-Client-Secret: <secret>"`; Codex: `http_headers` or `env_http_headers` in the same table). Keep the policy scoped to the `/mcp` path if you can. Hinomi does not exempt `/mcp` from anything and has no bypass of its own: it never decides access from the Cloudflare headers, it only reports them.
+- **Cloudflare Access**: Access asks for a browser login, which a command line agent cannot do. Give the agent a [service token](https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/) and an Access policy with the Service Auth action for that token, and send its two headers next to the bearer token (Claude Code: add `"CF-Access-Client-Id": "${CF_ACCESS_CLIENT_ID}"` and `"CF-Access-Client-Secret": "${CF_ACCESS_CLIENT_SECRET}"` to `headers`, read from the environment like the token; Codex: `env_http_headers` in the same table). Keep the policy scoped to the `/mcp` path if you can. Hinomi does not exempt `/mcp` from anything and has no bypass of its own: it never decides access from the Cloudflare headers, it only reports them.
 
 ## Token handling
 
@@ -52,8 +64,8 @@ Settings, Agents shows both with your address filled in, and with the token in t
 In this order:
 
 1. Off: `404` with the same body as any unknown route, token or not.
-2. An `Origin` header (sent by browsers, not by command line agents) must be this Hinomi's own public address (Settings, Notifications, Public address). Any other origin, including `null`, gets `403`. This keeps a web page from driving the endpoint through your browser (DNS rebinding).
-3. An address with 10 failed attempts in the last 15 minutes gets `429` with `Retry-After` until its window ends, a right token included. The address is the socket peer, or the forwarded client behind a proxy listed in `HINOMI_TRUSTED_PROXIES` (see [access.md](access.md)). Behind a proxy that is not listed there, every client shares the proxy's address, so one client's failures hold back the others too.
+2. An `Origin` header (sent by browsers, not by command line agents) must be this Hinomi's own public address (Settings, Notifications, Public address), with the same scheme, host and port: `http://` instead of `https://`, or another port on the same name, does not match. Any other origin, including `null`, gets `403`. No `Origin` passes on to the token check. This keeps a web page from driving the endpoint through your browser. Before any of this, the [Host allowlist](access.md#allowed-hosts-dns-rebinding) refuses a name Hinomi is not known by with `421`.
+3. An address with 10 failed attempts in the last 15 minutes gets `429` with `Retry-After` until its window ends, a right token included. The address is the socket peer, or the forwarded client behind a proxy listed in `HINOMI_TRUSTED_PROXIES` (see [access.md](access.md)). IPv6 addresses count per `/64`, since one host usually holds a whole `/64` and could otherwise pick a fresh address for every guess. Behind a proxy that is not listed there, every client shares the proxy's address, so one client's failures hold back the others too.
 4. A missing or wrong `Authorization: Bearer` token gets `401` with `WWW-Authenticate: Bearer realm="hinomi"` (plus `error="invalid_token"` when a token was sent). The failure counts toward the limit above.
 
 Settings, Agents shows when a valid token was last used (written at most once a minute) and how many requests were refused since the server started (any of the checks above). The server log has one line a minute at most for refused requests, with the reason and the address, never the token.
@@ -64,7 +76,7 @@ Streamable HTTP, stateless: every request is served by a fresh server instance, 
 
 ## Tools
 
-Every tool returns its result twice: as JSON text and as `structuredContent`. Lists are bounded and paged with `limit`, `offset` and `nextOffset` (null on the last page).
+Every tool returns its result twice: as JSON text and as `structuredContent`. The main lists (`repos` of `list_repos`, `findings` of `repo_findings`) are paged with `limit`, `offset` and `nextOffset` (null on the last page). Every other list in a result is capped: 200 `packages`, 50 `deployments`, 50 `sources`, 20 `history` events, and 50 entries for the lists of one finding or package (advisories, lockfiles, versions, the dependency path, plan steps, CVE ids, aliases, vulnerable ranges, and each list in guard evidence). An object with a capped list has `truncated`, naming each cut list with its full length, for example `"truncated": { "packages": 312 }`; an object with nothing cut has no `truncated`.
 
 "Actionable" means an advisory finding that is not fixed, not dismissed upstream, not already patched in the lockfile, and not snoozed or accepted while that decision is in force. "Exposed" means actionable, critical or high, in a runtime dependency, on a public deployment. Severity is Hinomi's effective severity: an advisory with no score counts as moderate.
 
@@ -132,7 +144,7 @@ Repos with at least one matching finding, most urgent first: exposed critical, e
 | `limit` | 50 | 1 to 200 |
 | `offset` | 0 | |
 
-The repo, its deployments, its latest fix plan summary, the findings most urgent first (paged), and `packages`: every matching finding folded per package, which is the list of bumps to make. `packages` always covers every matching finding, not only the page.
+The repo, its deployments, its latest fix plan summary, the findings most urgent first (paged), and `packages`: every matching finding folded per package, which is the list of bumps to make. `packages` covers every matching finding, not only the page, up to 200 packages.
 
 ```json
 {
