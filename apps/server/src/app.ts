@@ -17,6 +17,8 @@ import { registerApiRoutes, type ApiOptions } from './api/index.js'
 import { accessRoutes, remoteAddress } from './api/routes/access.js'
 import { silentLogger, type Logger } from './log.js'
 import { mcpSettingsRoutes, type McpEndpoint } from './mcp/index.js'
+import { readNotifySettings } from './notify/index.js'
+import { crossSiteGuard, type RequestGuardOptions } from './request-guards.js'
 import {
   describeBuild,
   readBuildInfo,
@@ -67,6 +69,13 @@ export function createApp({
   const app = new Hono()
   const onError = errorHandler(apiOptions?.log ?? log)
   app.onError(onError)
+  const repositories = apiOptions?.repositories
+  const guards: RequestGuardOptions = {
+    access,
+    publicBaseUrl: () =>
+      repositories ? readNotifySettings(repositories.settings).publicBaseUrl : null,
+    log: apiOptions?.log ?? log,
+  }
 
   // The webhook first: GitHub's payloads outgrow the API's body limit, and the receiver reads
   // and caps the raw body itself before checking its signature.
@@ -92,6 +101,8 @@ export function createApp({
 
   const api = new Hono()
   api.onError(onError)
+  // First, so it covers every state-changing API route, /api/settings/mcp included.
+  api.use('*', crossSiteGuard(guards))
   api.get('/health', (c) => c.json<HealthResponse>({ status: 'ok', version: build.version }))
   api.get('/version', (c) => {
     const body: VersionResponse = {

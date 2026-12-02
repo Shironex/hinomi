@@ -1,5 +1,6 @@
 import type { SourceTestResult } from '@hinomi/shared'
 import { vi } from 'vitest'
+import type { AccessOptions } from '../access/index.js'
 import { createApp } from '../app.js'
 import { createSecretBox } from '../crypto/secret-box.js'
 import { createTestRepositories, TEST_SECRET } from '../db/test-db.js'
@@ -108,6 +109,7 @@ export function createTestApi({
   updates,
   support,
   guards,
+  access,
 }: {
   withSecret?: boolean
   sourceFetch?: typeof fetch
@@ -116,6 +118,8 @@ export function createTestApi({
   updates?: ApiOptions['updates']
   support?: ApiOptions['support']
   guards?: ApiOptions['guards']
+  /** Trusted proxies and the Cloudflare Access verifier. */
+  access?: AccessOptions
 } = {}) {
   const { handle, repos } = createTestRepositories({ withSecret })
   const scan = controllableScan()
@@ -232,6 +236,7 @@ export function createTestApi({
       ...(guards && { guards }),
     },
     mcp,
+    ...(access && { access }),
   })
 
   async function call(
