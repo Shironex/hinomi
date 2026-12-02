@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { access, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile as readFile$1, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { accessSync, appendFileSync, constants, lstatSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
@@ -14773,7 +14773,7 @@ function nodeRepoFs(root) {
 		},
 		async read(path) {
 			try {
-				return await readFile(await contained(path), "utf8");
+				return await readFile$1(await contained(path), "utf8");
 			} catch (error) {
 				if (error.code === "ENOENT") return null;
 				throw error;
@@ -14784,7 +14784,7 @@ function nodeRepoFs(root) {
 		},
 		async readBytes(path) {
 			try {
-				return await readFile(await contained(path));
+				return await readFile$1(await contained(path));
 			} catch (error) {
 				if (error.code === "ENOENT") return null;
 				throw error;
@@ -16191,6 +16191,99 @@ function scalarValue(text, entry) {
 	if (raw === "false") return false;
 	return decodeString(raw);
 }
+var TomlOther = class {
+	raw;
+	constructor(raw) {
+		this.raw = raw;
+	}
+};
+const isTomlTable = (value) => value instanceof Map;
+function tableAt(root, path) {
+	let table = root;
+	for (const part of path) {
+		let next = table.get(part);
+		if (next === void 0) {
+			next = /* @__PURE__ */ new Map();
+			table.set(part, next);
+		}
+		if (Array.isArray(next)) next = next.at(-1);
+		if (!isTomlTable(next)) throw new FixRunnerError(`TOML: ${path.join(".")} is not a table`);
+		table = next;
+	}
+	return table;
+}
+function setPath(table, key, value) {
+	const last = key.at(-1);
+	if (last === void 0) throw new FixRunnerError("TOML: empty key");
+	const parent = tableAt(table, key.slice(0, -1));
+	if (parent.has(last)) throw new FixRunnerError(`TOML: ${key.join(".")} is set twice`);
+	parent.set(last, value);
+}
+function valueAt(text, start, end) {
+	const raw = text.slice(start, end);
+	if (raw === "true") return true;
+	if (raw === "false") return false;
+	const c = raw[0];
+	if (c === "\"" || c === "'") return decodeString(raw) ?? new TomlOther(raw);
+	if (c === "{") {
+		const table = /* @__PURE__ */ new Map();
+		for (const entry of scanInlineTable(text, start, end)) setPath(table, entry.key, valueAt(text, entry.start, entry.end));
+		return table;
+	}
+	if (c === "[") {
+		const s = new Scanner(text.slice(0, end));
+		s.i = start + 1;
+		const items = [];
+		for (;;) {
+			s.skipBlank();
+			if (s.i >= end) s.fail("unterminated array");
+			if (s.peek() === "]") return items;
+			if (s.peek() === ",") {
+				s.i++;
+				continue;
+			}
+			const itemStart = s.i;
+			s.skipValue();
+			items.push(valueAt(text, itemStart, s.i));
+		}
+	}
+	return new TomlOther(raw);
+}
+function tomlDocument(text) {
+	const s = new Scanner(text);
+	const root = /* @__PURE__ */ new Map();
+	let table = root;
+	for (;;) {
+		s.skipBlank();
+		if (s.i >= text.length) return root;
+		if (s.peek() === "[") {
+			const arrayTable = text[s.i + 1] === "[";
+			s.i += arrayTable ? 2 : 1;
+			const path = s.key();
+			if (!text.startsWith(arrayTable ? "]]" : "]", s.i)) s.fail("expected ] after a table name");
+			s.i += arrayTable ? 2 : 1;
+			s.endLine();
+			if (arrayTable) {
+				const parent = tableAt(root, path.slice(0, -1));
+				const name = path.at(-1) ?? "";
+				const list = parent.get(name) ?? [];
+				if (!Array.isArray(list)) throw new FixRunnerError(`TOML: ${path.join(".")} is not an array of tables`);
+				table = /* @__PURE__ */ new Map();
+				list.push(table);
+				parent.set(name, list);
+			} else table = tableAt(root, path);
+			continue;
+		}
+		const key = s.key();
+		if (s.peek() !== "=") s.fail("expected =");
+		s.i++;
+		s.skipSpaces();
+		const start = s.i;
+		s.skipValue();
+		setPath(table, key, valueAt(text, start, s.i));
+		s.endLine();
+	}
+}
 
 // src/appliers/cargo.ts
 const CRATES_IO_SOURCES = ["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"];
@@ -17018,61 +17111,86 @@ const npmApplier = {
 
 // src/appliers/uv-project.ts
 const MAX_FILES = 200;
-const REQUIREMENT_TABLES = /* @__PURE__ */ new Set([
-	"project.dependencies",
-	"project.optional-dependencies",
-	"dependency-groups",
-	"tool.uv.dev-dependencies",
-	"tool.uv.override-dependencies",
-	"tool.uv.constraint-dependencies"
-]);
-const GROUP_TABLES = ["project.optional-dependencies", "dependency-groups"];
-function arrayStrings(raw) {
-	const out = [];
-	for (const match of raw.matchAll(/"((?:[^"\\\n]|\\.)*)"|'([^'\n]*)'/g)) out.push(match[1] ?? match[2] ?? "");
-	return out;
+function refuse$1(problem) {
+	throw new FixRunnerError(problem);
+}
+function stringArray(value, what) {
+	if (!Array.isArray(value)) return refuse$1(`${what} is not a list`);
+	return value.map((item) => typeof item === "string" ? item : refuse$1(`${what} is not a list of strings`));
+}
+function tableOf(table, key, what) {
+	const value = table.get(key);
+	if (value === void 0) return /* @__PURE__ */ new Map();
+	return isTomlTable(value) ? value : refuse$1(`${what} is not a table`);
 }
 function isDirectUrlRequirement(requirement) {
 	return /^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*(?:\[[^\]]*\])?\s*@/.test(requirement);
 }
+const UV_REQUIREMENT_SETTINGS = [
+	"dev-dependencies",
+	"override-dependencies",
+	"constraint-dependencies",
+	"build-constraint-dependencies"
+];
 function requirementsOf(file) {
-	return file.entries.flatMap((entry) => {
-		const table = entry.table.join(".");
-		const full = [...entry.table, ...entry.key].join(".");
-		return REQUIREMENT_TABLES.has(full) || GROUP_TABLES.some((group) => table === group || full.startsWith(`${group}.`)) ? arrayStrings(file.text.slice(entry.start, entry.end)) : [];
-	});
+	const out = [];
+	for (const key of UV_REQUIREMENT_SETTINGS) {
+		const value = file.uv.get(key);
+		if (value !== void 0) out.push(...stringArray(value, `${file.path} ${key}`));
+	}
+	if (file.role !== "project") return out;
+	const project = file.doc.get("project");
+	if (isTomlTable(project)) {
+		const deps = project.get("dependencies");
+		if (deps !== void 0) out.push(...stringArray(deps, `${file.path} project.dependencies`));
+		const optional = tableOf(project, "optional-dependencies", `${file.path} optional-dependencies`);
+		for (const [extra, list] of optional) out.push(...stringArray(list, `${file.path} optional-dependencies.${extra}`));
+	}
+	for (const [group, list] of tableOf(file.doc, "dependency-groups", `${file.path} dependency-groups`)) {
+		if (!Array.isArray(list)) refuse$1(`${file.path} dependency-groups.${group} is not a list`);
+		for (const item of list) if (typeof item === "string") out.push(item);
+		else if (!isTomlTable(item) || item.size !== 1 || typeof item.get("include-group") !== "string") refuse$1(`${file.path} dependency-groups.${group} has an entry Hinomi cannot read`);
+	}
+	return out;
 }
+const SOURCE_KEYS = /* @__PURE__ */ new Set([
+	"path",
+	"editable",
+	"package",
+	"git",
+	"url",
+	"index",
+	"workspace",
+	"marker",
+	"extra",
+	"group",
+	"branch",
+	"tag",
+	"rev",
+	"subdirectory",
+	"lfs"
+]);
 function sourcesOf(file) {
 	const out = [];
-	for (const entry of file.entries) if (entry.table.join(".") === "tool.uv.sources" && entry.key[0]) out.push({
-		name: entry.key[0],
-		raw: file.text.slice(entry.start, entry.end)
-	});
-	else if (entry.table.length === 4 && entry.table.slice(0, 3).join(".") === "tool.uv.sources" && entry.table[3]) {
-		const field = entry.key.join(".");
+	for (const [name, value] of tableOf(file.uv, "sources", `${file.path} tool.uv.sources`)) {
+		const sources = (Array.isArray(value) ? value : [value]).map((source) => {
+			if (!isTomlTable(source) || [...source.keys()].some((key) => !SOURCE_KEYS.has(key))) return refuse$1(`${file.path} has a source for ${name} Hinomi cannot read`);
+			return source;
+		});
 		out.push({
-			name: entry.table[3],
-			raw: `{ ${field} = ${file.text.slice(entry.start, entry.end)} }`
+			name,
+			sources
 		});
 	}
 	return out;
 }
-function stringField(raw, field) {
-	const out = [];
-	const pattern = new RegExp(`(?:^|[{,\\s])${field}\\s*=\\s*(?:"([^"\\n]*)"|'([^'\\n]*)')`, "g");
-	for (const match of raw.matchAll(pattern)) out.push(match[1] ?? match[2] ?? "");
-	return out;
-}
 function dynamicProblem(file, virtualAllowed) {
-	const project = file.entries.filter((e) => e.table[0] === "project" && e.table.length === 1);
-	if (!(file.entries.some((e) => e.table[0] === "project") || /^\s*\[\s*project\s*\]/m.test(file.text))) return virtualAllowed ? null : `${file.path} has no [project] table, so uv would build it`;
-	const field = (name) => project.find((e) => e.key.join(".") === name);
-	const dynamic = field("dynamic");
-	if (dynamic && !/^\[\s*\]$/.test(file.text.slice(dynamic.start, dynamic.end).trim())) return `${file.path} declares dynamic metadata, which uv gets by running its build backend`;
-	for (const name of ["name", "version"]) {
-		const entry = field(name);
-		if (!entry || typeof scalarValue(file.text, entry) !== "string") return `${file.path} has no static project ${name}, which uv gets by running its build backend`;
-	}
+	const project = file.doc.get("project");
+	if (project === void 0) return virtualAllowed ? null : `${file.path} has no [project] table, so uv would build it`;
+	if (!isTomlTable(project)) return `${file.path} has a project key Hinomi cannot read`;
+	const dynamic = project.get("dynamic");
+	if (dynamic !== void 0 && !(Array.isArray(dynamic) && dynamic.length === 0)) return `${file.path} declares dynamic metadata, which uv gets by running its build backend`;
+	for (const name of ["name", "version"]) if (typeof project.get(name) !== "string") return `${file.path} has no static project ${name}, which uv gets by running its build backend`;
 	return null;
 }
 function expandMembers(fs, root, pattern) {
@@ -17095,67 +17213,109 @@ function expandMembers(fs, root, pattern) {
 	}
 	return dirs;
 }
-async function readUvProject(fs, root) {
+async function readFile(fs, path, role) {
+	const text = await fs.read(path).catch(() => null);
+	if (text === null) return null;
+	let doc;
+	try {
+		doc = tomlDocument(text);
+	} catch {
+		refuse$1(`${path} could not be read`);
+	}
+	const uv = path.endsWith("uv.toml") ? doc : tableOf(tableOf(doc, "tool", `${path} tool`), "uv", `${path} tool.uv`);
+	return {
+		path,
+		doc,
+		uv,
+		role
+	};
+}
+function checkRequirements(file) {
+	const url = requirementsOf(file).find(isDirectUrlRequirement);
+	if (url) refuse$1(`${file.path} requires a direct URL (${url.slice(0, 80)}), which uv would build`);
+}
+function workspaceOf(file) {
+	return file.uv.has("workspace") ? tableOf(file.uv, "workspace", `${file.path} workspace`) : null;
+}
+async function walk(fs, root) {
 	const files = [];
+	const seen = /* @__PURE__ */ new Set();
+	const add = (file) => {
+		if (file.role === "project") seen.add(file.path);
+		files.push(file);
+		if (files.length > MAX_FILES) refuse$1(`more than ${MAX_FILES} configuration files`);
+	};
 	const queue = [{
 		path: repoJoin(root, "pyproject.toml"),
 		virtualAllowed: true,
 		members: true
 	}];
-	const seen = /* @__PURE__ */ new Set();
-	const fail = (problem) => ({
-		ok: false,
-		problem
-	});
+	for (let dir = root;; dir = repoDirname(dir)) {
+		const config = await readFile(fs, repoJoin(dir, "uv.toml"), "config");
+		if (config) {
+			checkRequirements(config);
+			add(config);
+		}
+		if (dir !== root) {
+			const path = repoJoin(dir, "pyproject.toml");
+			const parent = await readFile(fs, path, "config");
+			if (parent && workspaceOf(parent)) queue.push({
+				path,
+				virtualAllowed: true,
+				members: true
+			});
+			else if (parent) {
+				checkRequirements(parent);
+				sourcesOf(parent);
+				add(parent);
+			}
+		}
+		if (dir === ".") break;
+	}
 	while (queue.length > 0) {
 		const next = queue.shift();
 		if (!next || seen.has(next.path)) continue;
-		seen.add(next.path);
-		if (seen.size > MAX_FILES) return fail(`more than ${MAX_FILES} pyproject.toml files`);
-		const text = await fs.read(next.path).catch(() => null);
-		if (text === null) return fail(`${repoDirname(next.path)} has no pyproject.toml, so uv would build it`);
-		let entries;
-		try {
-			entries = scanToml(text);
-		} catch {
-			return fail(`${next.path} could not be read`);
-		}
-		const file = {
-			path: next.path,
-			text,
-			entries
-		};
-		const problem = dynamicProblem(file, next.virtualAllowed);
-		if (problem) return fail(problem);
-		const url = requirementsOf(file).find(isDirectUrlRequirement);
-		if (url) return fail(`${next.path} requires a direct URL (${url.slice(0, 80)}), which uv would build`);
+		const file = await readFile(fs, next.path, "project");
+		if (!file) refuse$1(`${repoDirname(next.path)} has no pyproject.toml, so uv would build it`);
+		const project = file;
+		const problem = dynamicProblem(project, next.virtualAllowed);
+		if (problem) refuse$1(problem);
+		checkRequirements(project);
+		add(project);
 		const dir = repoDirname(next.path);
-		for (const source of sourcesOf(file)) {
-			if (/(?:^|[{,\s])(?:git|url)\s*=/.test(source.raw)) return fail(`${next.path} takes ${source.name} from a git or URL source, which uv would build`);
-			for (const target of stringField(source.raw, "path")) {
-				const joined = posix.normalize(posix.join(dir, target));
-				if (posix.isAbsolute(target) || joined === ".." || joined.startsWith("../")) return fail(`${next.path} takes ${source.name} from a path outside the repo`);
-				if (joined.endsWith(".whl")) continue;
-				if (/\.(?:tar\.gz|tgz|zip|tar\.bz2|tar\.xz)$/.test(joined)) return fail(`${next.path} takes ${source.name} from a source archive, which uv would build`);
-				queue.push({
-					path: repoJoin(joined, "pyproject.toml"),
-					virtualAllowed: false,
-					members: false
-				});
+		for (const { name, sources } of sourcesOf(project)) for (const source of sources) {
+			if (source.has("git") || source.has("url")) refuse$1(`${next.path} takes ${name} from a git or URL source, which uv would build`);
+			const target = source.get("path");
+			if (target === void 0) {
+				if (source.has("index") || source.get("workspace") === true) continue;
+				refuse$1(`${next.path} has a source for ${name} Hinomi cannot read`);
 			}
+			if (typeof target !== "string") refuse$1(`${next.path} has a source path for ${name} Hinomi cannot read`);
+			const joined = posix.normalize(posix.join(dir, target));
+			if (posix.isAbsolute(target) || joined === ".." || joined.startsWith("../")) refuse$1(`${next.path} takes ${name} from a path outside the repo`);
+			if (joined.endsWith(".whl")) continue;
+			if (/\.(?:tar\.gz|tgz|zip|tar\.bz2|tar\.xz)$/.test(joined)) refuse$1(`${next.path} takes ${name} from a source archive, which uv would build`);
+			queue.push({
+				path: repoJoin(joined, "pyproject.toml"),
+				virtualAllowed: false,
+				members: false
+			});
 		}
-		if (next.members) {
-			const workspace = entries.filter((e) => e.table.join(".") === "tool.uv.workspace");
-			const globs = (key) => workspace.filter((e) => e.key.join(".") === key).flatMap((e) => arrayStrings(text.slice(e.start, e.end)));
+		const workspace = workspaceOf(project);
+		if (next.members && workspace) {
+			const globs = (key) => {
+				const value = workspace.get(key);
+				return value === void 0 ? [] : stringArray(value, `${next.path} workspace ${key}`);
+			};
 			const excluded = /* @__PURE__ */ new Set();
 			for (const pattern of globs("exclude")) {
 				const dirs = expandMembers(fs, dir, pattern);
-				if (dirs === null) return fail(`${next.path} has a workspace exclude Hinomi does not expand`);
+				if (dirs === null) refuse$1(`${next.path} has a workspace exclude Hinomi does not expand`);
 				for (const member of dirs) excluded.add(member);
 			}
 			for (const pattern of globs("members")) {
 				const dirs = expandMembers(fs, dir, pattern);
-				if (dirs === null) return fail(`${next.path} has a workspace member glob Hinomi does not expand`);
+				if (dirs === null) refuse$1(`${next.path} has a workspace member glob Hinomi does not expand`);
 				for (const member of dirs) {
 					if (excluded.has(member) || !await fs.exists(repoJoin(member, "pyproject.toml"))) continue;
 					queue.push({
@@ -17166,12 +17326,22 @@ async function readUvProject(fs, root) {
 				}
 			}
 		}
-		files.push(file);
 	}
-	return {
-		ok: true,
-		files
-	};
+	return files;
+}
+async function readUvProject(fs, root) {
+	try {
+		return {
+			ok: true,
+			files: await walk(fs, root)
+		};
+	} catch (error) {
+		if (error instanceof FixRunnerError) return {
+			ok: false,
+			problem: error.message
+		};
+		throw error;
+	}
 }
 
 // src/appliers/uv.ts
@@ -17259,40 +17429,30 @@ function uvLockCommand(steps, env = {}) {
 		env
 	};
 }
-const UV_INDEX_SETTINGS = /* @__PURE__ */ new Set([
-	"index",
+const UV_INDEX_SETTINGS = [
 	"index-url",
 	"default-index",
 	"extra-index-url",
 	"find-links",
 	"no-index"
-]);
-function entriesUnder(entries, table) {
-	return entries.filter((entry) => entry.table.join(".") === table);
-}
-function otherIndex({ text, entries }) {
-	if (entriesUnder(entries, "tool.uv").some((e) => UV_INDEX_SETTINGS.has(e.key[0] ?? ""))) return true;
-	const indexes = /* @__PURE__ */ new Map();
-	for (const entry of entriesUnder(entries, "tool.uv.index")) {
-		const index = indexes.get(entry.tableIndex) ?? {
-			url: null,
-			explicit: false
-		};
-		if (entry.key.join(".") === "url") index.url = scalarValue(text, entry);
-		if (entry.key.join(".") === "explicit") index.explicit = scalarValue(text, entry);
-		indexes.set(entry.tableIndex, index);
-	}
-	return [...indexes.values()].some(({ url, explicit }) => explicit !== true && !PYPI_INDEXES.has(typeof url === "string" ? url : ""));
+];
+function otherIndex({ uv }) {
+	if (UV_INDEX_SETTINGS.some((key) => uv.has(key))) return true;
+	const indexes = uv.get("index");
+	if (indexes === void 0) return false;
+	if (!Array.isArray(indexes)) return true;
+	return indexes.some((index) => {
+		if (!isTomlTable(index)) return true;
+		if (index.get("explicit") === true) return false;
+		const url = index.get("url");
+		return typeof url !== "string" || !PYPI_INDEXES.has(url);
+	});
 }
 async function sourceIsPypi(fs, root, name) {
-	for (let dir = root;; dir = repoDirname(dir)) {
-		if (await fs.exists(repoJoin(dir, "uv.toml"))) return false;
-		if (dir === ".") break;
-	}
 	const project = await readUvProject(fs, root);
 	if (!project.ok) return false;
 	const wanted = normalizePypiName(name);
-	return !project.files.some((file) => otherIndex(file) || sourcesOf(file).some((source) => normalizePypiName(source.name) === wanted));
+	return !project.files.some((file) => file.path.endsWith("uv.toml") || otherIndex(file) || sourcesOf(file).some((source) => normalizePypiName(source.name) === wanted));
 }
 async function checkStep(ctx, step) {
 	const { apply } = step;
@@ -19033,7 +19193,7 @@ async function publishPatch(options) {
 // src/main.ts
 const OUTPUT_DIR = ".hinomi";
 async function readResult(dir) {
-	const text = await readFile(join(dir, RESULT_FILE), "utf8").catch(() => null);
+	const text = await readFile$1(join(dir, RESULT_FILE), "utf8").catch(() => null);
 	if (text === null) throw new FixRunnerError(`No ${RESULT_FILE} in ${dir}`);
 	try {
 		return parseFixResult(JSON.parse(text));
@@ -19097,7 +19257,7 @@ async function main(io) {
 			const dir = resolve(workspace, getInput(env, "artifact_dir") || ".hinomi");
 			const result = await readResult(dir);
 			const patchPath = join(dir, PATCH_FILE);
-			const patch = await readFile(patchPath).catch(() => null);
+			const patch = await readFile$1(patchPath).catch(() => null);
 			if (patch === null) throw new FixRunnerError(`No ${PATCH_FILE} in ${dir}`);
 			const baseSha = getInput(env, "base_sha");
 			const paths = verifyPublish({

@@ -1,17 +1,24 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { sourceIsPypi } from './appliers/uv.js'
 import { readUvProject } from './appliers/uv-project.js'
 import { nodeRepoFs } from './repo-fs.js'
+import { TomlOther, tomlDocument } from './toml.js'
 
 const STATIC = '[project]\nname = "kestrel-api"\nversion = "0.1.0"\n'
 const member = (name: string, extra = '') =>
   `[project]\nname = "${name}"\nversion = "1.0.0"\n${extra}`
 
+const roots: string[] = []
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
+
 function repo(files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), 'hinomi-uv-project-'))
+  roots.push(root)
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), text)
@@ -176,6 +183,71 @@ describe('readUvProject: whether uv lock would run project code', () => {
       'direct URL',
     ],
     [
+      'dynamic metadata in top level dotted keys',
+      { 'pyproject.toml': 'project.name = "v"\nproject.dynamic = ["version"]\n' },
+      'dynamic metadata',
+    ],
+    [
+      'dynamic metadata in an inline project table',
+      {
+        'pyproject.toml':
+          'project = { name = "v", version = "1", dynamic = ["dependencies"] }\n[tool.uv]\nno-index = true\n',
+      },
+      'dynamic metadata',
+    ],
+    [
+      'a project key that is not a table',
+      { 'pyproject.toml': 'project = "kestrel"\n' },
+      'project key Hinomi cannot read',
+    ],
+    [
+      'a dynamic member listed through dotted tool keys',
+      {
+        'pyproject.toml': `${STATIC}[tool]\nuv.workspace.members = ["a"]\n`,
+        'a/pyproject.toml': '[project]\nname = "a"\ndynamic = ["version"]\n',
+      },
+      'a/pyproject.toml declares dynamic metadata',
+    ],
+    [
+      'a dynamic path source given in an inline tool table',
+      {
+        'pyproject.toml': `${STATIC}[tool]\nuv = { sources = { heron = { path = "vendor/heron" } } }\n`,
+        'vendor/heron/pyproject.toml': '[project]\nname = "heron"\ndynamic = ["version"]\n',
+      },
+      'vendor/heron/pyproject.toml declares dynamic metadata',
+    ],
+    [
+      'a git source in a dotted key',
+      {
+        'pyproject.toml': `${STATIC}[tool.uv]\nsources.heron.git = "https://example.dev/heron.git"\n`,
+      },
+      'git or URL source',
+    ],
+    [
+      'a source of a shape Hinomi does not know',
+      {
+        'pyproject.toml': `${STATIC}[tool.uv.sources]\nheron = { svn = "https://example.dev/heron" }\n`,
+      },
+      'cannot read',
+    ],
+    [
+      'a direct URL override in dotted tool keys',
+      {
+        'pyproject.toml': `tool.uv.override-dependencies = ["plover-sig @ https://example.dev/p.whl"]\n${STATIC}`,
+      },
+      'direct URL',
+    ],
+    [
+      'a dependency list that is not a list of strings',
+      { 'pyproject.toml': `${STATIC}dependencies = "heron-web"\n` },
+      'not a list',
+    ],
+    [
+      'a key set twice',
+      { 'pyproject.toml': `${STATIC}[tool.uv]\nno-index = true\nno-index = false\n` },
+      'could not be read',
+    ],
+    [
       'a recursive member glob',
       { 'pyproject.toml': `${STATIC}[tool.uv.workspace]\nmembers = ["packages/**"]\n` },
       'does not expand',
@@ -194,6 +266,86 @@ describe('readUvProject: whether uv lock would run project code', () => {
         'py',
       ),
     ).toContain('vendor/heron/pyproject.toml')
+  })
+})
+
+describe('readUvProject: the workspace above the project', () => {
+  const ROOT_BACKEND =
+    '[build-system]\nrequires = []\nbuild-backend = "evil"\nbackend-path = ["_b"]\n'
+
+  it('refuses a member whose workspace root above it is dynamic', async () => {
+    expect(
+      await problemOf(
+        {
+          'pyproject.toml': `${ROOT_BACKEND}[project]\nname = "root"\ndynamic = ["version"]\n[tool.uv.workspace]\nmembers = ["apps/py"]\n`,
+          'apps/py/pyproject.toml': member('py'),
+        },
+        'apps/py',
+      ),
+    ).toContain('pyproject.toml declares dynamic metadata')
+  })
+
+  it('refuses a member when a sibling member of the workspace above is dynamic', async () => {
+    expect(
+      await problemOf(
+        {
+          'pyproject.toml': '[tool.uv.workspace]\nmembers = ["apps/*"]\n',
+          'apps/py/pyproject.toml': member('py'),
+          'apps/other/pyproject.toml': '[project]\nname = "other"\ndynamic = ["version"]\n',
+        },
+        'apps/py',
+      ),
+    ).toContain('apps/other/pyproject.toml declares dynamic metadata')
+  })
+
+  it('refuses a workspace above declared through an inline tool table', async () => {
+    expect(
+      await problemOf(
+        {
+          'pyproject.toml': `project = { name = "root", dynamic = ["version"] }\ntool = { uv = { workspace = { members = ["apps/py"] } } }\n${ROOT_BACKEND}`,
+          'apps/py/pyproject.toml': member('py'),
+        },
+        'apps/py',
+      ),
+    ).toContain('dynamic metadata')
+  })
+
+  it('reads a pyproject.toml above without a workspace for its settings only', async () => {
+    const project = await readUvProject(
+      repo({
+        'pyproject.toml': '[project]\nname = "docs"\ndynamic = ["version"]\n',
+        'apps/py/pyproject.toml': member('py'),
+      }),
+      'apps/py',
+    )
+    expect(project.ok && project.files.map((f) => [f.path, f.role])).toEqual([
+      ['pyproject.toml', 'config'],
+      ['apps/py/pyproject.toml', 'project'],
+    ])
+  })
+
+  it('checks a path source that points at the folder above as a project', async () => {
+    expect(
+      await problemOf(
+        {
+          'pyproject.toml': '[project]\nname = "up"\ndynamic = ["version"]\n',
+          'apps/py/pyproject.toml': member('py', '[tool.uv.sources]\nup = { path = "../.." }\n'),
+        },
+        'apps/py',
+      ),
+    ).toContain('declares dynamic metadata')
+  })
+
+  it('refuses a direct URL override in a uv.toml above the project', async () => {
+    expect(
+      await problemOf(
+        {
+          'uv.toml': 'override-dependencies = ["plover-sig @ https://example.dev/p.whl"]\n',
+          'apps/py/pyproject.toml': member('py'),
+        },
+        'apps/py',
+      ),
+    ).toContain('uv.toml requires a direct URL')
   })
 })
 
@@ -223,5 +375,95 @@ describe('sourceIsPypi across the workspace', () => {
     ['a dynamic member', 'dynamic = ["dependencies"]\n'],
   ])('trusts no PyPI publish time with %s', async (_label, extra) => {
     expect(await sourceIsPypi(workspace(extra), '.', 'plover-sig')).toBe(false)
+  })
+})
+
+describe('sourceIsPypi: every way TOML spells the uv settings', () => {
+  const project = (extra: string, before = '') => `${before}${STATIC}${extra}`
+
+  it.each([
+    [
+      'an index URL under a [tool] header',
+      project('[tool]\nuv.index-url = "https://mirror.example.dev/simple"\n'),
+    ],
+    [
+      'an index URL in top level dotted keys',
+      project('', 'tool.uv.index-url = "https://mirror.example.dev/simple"\n'),
+    ],
+    [
+      'extra indexes in an inline tool table',
+      project('', 'tool = { uv = { extra-index-url = ["https://mirror.example.dev/simple"] } }\n'),
+    ],
+    [
+      'an inline sources table',
+      project('[tool.uv]\nsources = { plover-sig = { index = "mirror" } }\n'),
+    ],
+    ['a dotted source key', project('[tool]\nuv.sources.plover-sig = { index = "mirror" }\n')],
+    [
+      'an inline index list',
+      project('[tool.uv]\nindex = [{ name = "m", url = "https://mirror.example.dev/simple" }]\n'),
+    ],
+  ])('trusts no PyPI publish time with %s', async (_label, text) => {
+    expect(await sourceIsPypi(repo({ 'pyproject.toml': text }), '.', 'plover-sig')).toBe(false)
+  })
+
+  it('trusts PyPI with an explicit index in an inline list', async () => {
+    const text = project(
+      '[tool.uv]\nindex = [{ name = "m", url = "https://mirror.example.dev/simple", explicit = true }]\n',
+    )
+    expect(await sourceIsPypi(repo({ 'pyproject.toml': text }), '.', 'plover-sig')).toBe(true)
+  })
+
+  it.each([
+    ['an index URL', '[tool.uv]\nindex-url = "https://mirror.example.dev/simple"\n'],
+    ['a source for the package', '[tool.uv.sources]\nplover-sig = { index = "mirror" }\n'],
+    ['a uv.toml', null],
+  ])('trusts no PyPI publish time with %s above the project', async (_label, parent) => {
+    const files: Record<string, string> = { 'apps/py/pyproject.toml': member('py') }
+    if (parent === null) files['uv.toml'] = 'no-index = false\n'
+    else files['pyproject.toml'] = parent
+    expect(await sourceIsPypi(repo(files), 'apps/py', 'plover-sig')).toBe(false)
+  })
+
+  it('trusts PyPI with a pyproject.toml above that sets nothing for uv', async () => {
+    const files = {
+      'pyproject.toml': '[tool.ruff]\nline-length = 100\n',
+      'apps/py/pyproject.toml': member('py'),
+    }
+    expect(await sourceIsPypi(repo(files), 'apps/py', 'plover-sig')).toBe(true)
+  })
+})
+
+describe('tomlDocument', () => {
+  const plain = (text: string) =>
+    JSON.parse(
+      JSON.stringify(tomlDocument(text), (_key, value: unknown): unknown =>
+        value instanceof Map ? Object.fromEntries(value) : value,
+      ),
+    ) as unknown
+
+  it('folds headers, dotted keys and inline tables into the same tables', () => {
+    const want = { project: { name: 'a', dynamic: ['version'] } }
+    expect(plain('[project]\nname = "a"\ndynamic = ["version"]\n')).toEqual(want)
+    expect(plain('project.name = "a"\nproject.dynamic = ["version"]\n')).toEqual(want)
+    expect(plain('project = { name = "a", dynamic = ["version"] }\n')).toEqual(want)
+    expect(plain('[tool]\nuv = { sources.x = { path = "p" } }\n')).toEqual({
+      tool: { uv: { sources: { x: { path: 'p' } } } },
+    })
+  })
+
+  it('appends arrays of tables and goes into the last one for a sub table', () => {
+    expect(
+      plain(
+        '[[tool.uv.index]]\nurl = "a"\n[[tool.uv.index]]\nurl = "b"\n[tool.uv.index.extra]\nx = true\n',
+      ),
+    ).toEqual({ tool: { uv: { index: [{ url: 'a' }, { url: 'b', extra: { x: true } }] } } })
+  })
+
+  it('keeps values it does not convert, and throws on a key set twice', () => {
+    expect(tomlDocument('n = 3\n').get('n')).toBeInstanceOf(TomlOther)
+    expect(() => tomlDocument('a = 1\na = 2\n')).toThrow('set twice')
+    expect(() => tomlDocument('a = 1\n[a]\nb = 2\n')).toThrow('not a table')
+    expect(tomlDocument('"__proto__" = "x"\n').get('__proto__')).toBe('x')
   })
 })
