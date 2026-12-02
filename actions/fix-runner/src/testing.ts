@@ -194,7 +194,7 @@ function crc32(data: Buffer): number {
 
 /**
  * A zip archive with every entry stored uncompressed, for the real tool tests: Go module zips
- * and Python wheels. Fixed timestamps, so the bytes depend on the entries only.
+ * and composer dists. Fixed timestamps, so the bytes depend on the entries only.
  */
 export function storedZip(entries: Record<string, string>): Buffer {
   const locals: Buffer[] = []
