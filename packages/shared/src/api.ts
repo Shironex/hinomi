@@ -55,6 +55,10 @@ export const API_ERROR_CODES = [
   'unsupported_media_type',
   'unauthorized',
   'forbidden',
+  /** A state-changing request a browser sent from another site (Sec-Fetch-Site or Origin). */
+  'cross_site_request',
+  /** A Host header outside the allowed hosts (HINOMI_ALLOWED_HOSTS): a DNS rebinding guard. */
+  'host_not_allowed',
   'not_found',
   'conflict',
   'rate_limited',
