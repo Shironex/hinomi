@@ -23,18 +23,23 @@ function ipv6Groups(address: string): number[] | null {
 }
 
 /**
- * The key failures are counted under: an IPv4 address as is, an IPv6 address by its /64. One
- * host usually holds a whole /64 (SLAAC, privacy addresses), so counting single IPv6 addresses
- * would let it pick a fresh one for every guess.
+ * The key failures are counted under. IPv4 (also written IPv4-mapped, `::ffff:192.0.2.1`) is
+ * the address itself. Global unicast IPv6 (2000::/3) counts by its /64: one host usually holds
+ * a whole /64 (SLAAC, privacy addresses) and could otherwise pick a fresh address per guess.
+ * Every other IPv6 address counts on its own, notably Tailscale (fd7a:115c:a1e0::/48, where
+ * every node of a tailnet shares one /64), the rest of ULA fc00::/7 and link local fe80::/10:
+ * a /64 there would let one stale agent lock out every other node.
  */
 export function failureKey(address: string | null): string {
   if (address === null) return 'unknown'
-  const groups = ipv6Groups(address)
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address.trim())
+  if (mapped?.[1]) return mapped[1]
+  const groups = ipv6Groups(address.trim())
   if (!groups) return address
-  return `${groups
-    .slice(0, 4)
-    .map((g) => g.toString(16))
-    .join(':')}::/64`
+  const hex = groups.map((g) => g.toString(16))
+  // 2000::/3: the first three bits are 001.
+  const globalUnicast = ((groups[0] ?? 0) & 0xe000) === 0x2000
+  return globalUnicast ? `${hex.slice(0, 4).join(':')}::/64` : hex.join(':')
 }
 
 export interface FailureLimiterOptions {

@@ -180,6 +180,18 @@ describe('MCP failure rate limit', () => {
     // The next /64 is another network.
     expect((await mcp.handle(request(token), '2001:db8:1:3::1')).status).toBe(200)
   })
+
+  it('does not let one tailnet node lock out the others over IPv6', async () => {
+    const clock = { now: new Date('2026-12-02T10:00:00.000Z') }
+    const { mcp } = limitedApp(clock)
+    const token = mcp.settings.rotate(clock.now)
+    mcp.settings.setEnabled(true)
+    for (let i = 0; i < 3; i++) {
+      expect((await mcp.handle(request('wrong'), 'fd7a:115c:a1e0::1:2')).status).toBe(401)
+    }
+    expect((await mcp.handle(request(token), 'fd7a:115c:a1e0::1:2')).status).toBe(429)
+    expect((await mcp.handle(request(token), 'fd7a:115c:a1e0::1:3')).status).toBe(200)
+  })
 })
 
 describe('failureKey', () => {
@@ -189,8 +201,21 @@ describe('failureKey', () => {
     expect(failureKey('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64')
     expect(failureKey('2001:DB8:1:2:a:b:c:d')).toBe('2001:db8:1:2::/64')
     expect(failureKey('2001:db8::1')).toBe('2001:db8:0:0::/64')
-    expect(failureKey('::1')).toBe('0:0:0:0::/64')
-    expect(failureKey('64:ff9b::203.0.113.7')).toBe('64:ff9b:0:0::/64')
+  })
+
+  it('unwraps IPv4-mapped addresses itself', () => {
+    expect(failureKey('::ffff:203.0.113.7')).toBe('203.0.113.7')
+    expect(failureKey('::FFFF:203.0.113.7')).toBe('203.0.113.7')
+  })
+
+  it('keeps Tailscale, other ULA, link local and loopback IPv6 per full address', () => {
+    expect(failureKey('fd7a:115c:a1e0::1:2')).toBe('fd7a:115c:a1e0:0:0:0:1:2')
+    expect(failureKey('fd7a:115c:a1e0::1:3')).not.toBe(failureKey('fd7a:115c:a1e0::1:2'))
+    // Two spellings of one address are one key.
+    expect(failureKey('FD7A:115C:A1E0:0::1:2')).toBe(failureKey('fd7a:115c:a1e0::1:2'))
+    expect(failureKey('fd00:1:2:3::5')).toBe('fd00:1:2:3:0:0:0:5')
+    expect(failureKey('fe80::1')).toBe('fe80:0:0:0:0:0:0:1')
+    expect(failureKey('::1')).toBe('0:0:0:0:0:0:0:1')
   })
 })
 
