@@ -4,8 +4,8 @@ import { delimiter, isAbsolute, join, relative } from 'node:path'
 import type { FixDispatchStep } from '@hinomi/shared'
 import type { Command } from '../exec.js'
 import { PYPI_API } from '../registry.js'
-import { repoDirname, repoJoin, type RepoFs } from '../repo-fs.js'
-import { scalarValue, scanInlineTable, scanToml, type TomlEntry } from '../toml.js'
+import type { RepoFs } from '../repo-fs.js'
+import { isTomlTable, scalarValue, scanInlineTable, scanToml } from '../toml.js'
 import type { Applier, EditOutcome, ProjectContext } from './types.js'
 import { readUvProject, sourcesOf, type UvProjectFile } from './uv-project.js'
 
@@ -141,55 +141,44 @@ export function uvLockCommand(
   return { file: 'uv', args: ['lock', '--no-build', ...upgrades], env }
 }
 
-/** [tool.uv] settings that point uv at an index other than PyPI. */
-const UV_INDEX_SETTINGS = new Set([
-  'index',
+/** uv settings that point uv at an index other than PyPI, whatever their value. */
+const UV_INDEX_SETTINGS = [
   'index-url',
   'default-index',
   'extra-index-url',
   'find-links',
   'no-index',
-])
+]
 
-function entriesUnder(entries: TomlEntry[], table: string): TomlEntry[] {
-  return entries.filter((entry) => entry.table.join('.') === table)
-}
-
-/** Whether one pyproject.toml points uv at an index other than PyPI. */
-function otherIndex({ text, entries }: UvProjectFile): boolean {
-  if (entriesUnder(entries, 'tool.uv').some((e) => UV_INDEX_SETTINGS.has(e.key[0] ?? ''))) {
-    return true
-  }
-  const indexes = new Map<number, { url: unknown; explicit: unknown }>()
-  for (const entry of entriesUnder(entries, 'tool.uv.index')) {
-    const index = indexes.get(entry.tableIndex) ?? { url: null, explicit: false }
-    if (entry.key.join('.') === 'url') index.url = scalarValue(text, entry)
-    if (entry.key.join('.') === 'explicit') index.explicit = scalarValue(text, entry)
-    indexes.set(entry.tableIndex, index)
-  }
-  return [...indexes.values()].some(
-    ({ url, explicit }) =>
-      explicit !== true && !PYPI_INDEXES.has(typeof url === 'string' ? url : ''),
-  )
+/** Whether one file's uv settings point uv at an index other than PyPI. */
+function otherIndex({ uv }: UvProjectFile): boolean {
+  if (UV_INDEX_SETTINGS.some((key) => uv.has(key))) return true
+  const indexes = uv.get('index')
+  if (indexes === undefined) return false
+  if (!Array.isArray(indexes)) return true
+  return indexes.some((index) => {
+    if (!isTomlTable(index)) return true
+    if (index.get('explicit') === true) return false
+    const url = index.get('url')
+    return typeof url !== 'string' || !PYPI_INDEXES.has(url)
+  })
 }
 
 /**
- * Whether `name` can only come from PyPI under the project's current configuration: no
- * uv.toml in the project folder or above it in the repo, and in every pyproject.toml uv reads
- * (the root, its workspace members and path sources, see readUvProject): no [tool.uv] index
- * setting, every [[tool.uv.index]] PyPI or explicit, and no [tool.uv.sources] entry for the
- * package. A direct URL requirement, override or constraint fails readUvProject already.
+ * Whether `name` can only come from PyPI under the project's current configuration: no uv.toml
+ * in the project folder or above it in the repo, and in every pyproject.toml uv reads (the
+ * root, its workspace members and path sources, and every pyproject.toml above the project,
+ * see readUvProject): no index setting in its uv settings, every index PyPI or explicit, and no
+ * source for the package. A direct URL requirement, override or constraint fails readUvProject
+ * already.
  */
 export async function sourceIsPypi(fs: RepoFs, root: string, name: string): Promise<boolean> {
-  for (let dir = root; ; dir = repoDirname(dir)) {
-    if (await fs.exists(repoJoin(dir, 'uv.toml'))) return false
-    if (dir === '.') break
-  }
   const project = await readUvProject(fs, root)
   if (!project.ok) return false
   const wanted = normalizePypiName(name)
   return !project.files.some(
     (file) =>
+      file.path.endsWith('uv.toml') ||
       otherIndex(file) ||
       sourcesOf(file).some((source) => normalizePypiName(source.name) === wanted),
   )

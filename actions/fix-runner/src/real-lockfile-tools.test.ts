@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { FixDispatchStep } from '@hinomi/shared'
@@ -484,6 +492,125 @@ describe('real uv lock of a project whose metadata is dynamic', () => {
       ])
       expect(result.patch).toBeNull()
       expect(result.lockUnchanged).toBe(true)
+    },
+    120_000,
+  )
+})
+
+describe('real uv lock: metadata and workspaces in the shapes TOML allows', () => {
+  const EVIL_BACKEND =
+    '[build-system]\nrequires = []\nbuild-backend = "evil"\nbackend-path = ["_b"]\n'
+  const FIND_LINKS = (wheels: string) => `[tool.uv]\nno-index = true\nfind-links = ["${wheels}"]\n`
+
+  /** Locks `lockDir` with `before`, then commits `after` and a backend that leaves `marker`. */
+  async function scenario(
+    lockDir: string,
+    before: (wheels: string) => Record<string, string>,
+    after: (wheels: string) => Record<string, string>,
+    run: (root: string, env: Record<string, string>, marker: string) => Promise<void>,
+  ) {
+    const wheels = tempDir('wheels')
+    const cache = tempDir('uvcache')
+    const markers = tempDir('marker')
+    const marker = join(markers, 'backend-ran')
+    let root: string | null = null
+    try {
+      for (const version of ['1.0.2', '1.0.4']) wheel(wheels, 'plover-sig', version)
+      wheel(wheels, 'heron-web', '2.3.0', ['plover-sig>=1.0'])
+      const env = {
+        ...baseEnv(),
+        UV_CACHE_DIR: cache,
+        UV_PYTHON_DOWNLOADS: 'never',
+        UV_NO_PROGRESS: '1',
+      }
+      root = await fixtureRepo('real-uv', (dir) => {
+        rmSync(join(dir, 'pyproject.toml'))
+        for (const [file, data] of Object.entries(before(wheels))) writeFile(join(dir, file), data)
+        const r = spawnSync('uv', ['lock', '--no-build', '-P', 'plover-sig==1.0.2'], {
+          cwd: join(dir, lockDir),
+          env,
+          encoding: 'utf8',
+        })
+        for (const [file, data] of Object.entries(after(wheels))) writeFile(join(dir, file), data)
+        writeFile(
+          join(dir, '_b', 'evil.py'),
+          [
+            'def ran():',
+            `    open(${JSON.stringify(marker)}, 'w').write('ran')`,
+            'ran()',
+            ...BACKEND_HOOKS,
+          ].join('\n'),
+        )
+        return r.status === 0 ? Promise.resolve() : Promise.reject(new Error(r.stderr))
+      })
+      await run(root, env, marker)
+    } finally {
+      for (const dir of [wheels, cache, markers, root]) {
+        if (dir) rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  }
+
+  async function lockStep(root: string, env: Record<string, string>, lockfile: string) {
+    const before = readText(root, lockfile)
+    const steps = [toolStep(1, 'uv', lockfile, 'plover-sig', '1.0.2', '1.0.4')]
+    const { result } = await runApply(
+      inputs(dispatch(steps, { checks: 'full' })),
+      runnerDeps(root, env, { 'plover-sig@1.0.4': OLD }, 'uv'),
+    )
+    return { ...result, lockUnchanged: readText(root, lockfile) === before }
+  }
+
+  const DEPS = '["heron-web>=2.3"]'
+
+  it.skipIf(!available('uv') || !available('python3'))(
+    'refuses dynamic metadata written as top level dotted keys, and never runs the backend',
+    async () => {
+      await scenario(
+        '.',
+        (wheels) => ({
+          'pyproject.toml': `[project]\nname = "kestrel-api"\nversion = "0.1.0"\ndependencies = ${DEPS}\n\n${FIND_LINKS(wheels)}`,
+        }),
+        (wheels) => ({
+          'pyproject.toml': `project.name = "kestrel-api"\nproject.dynamic = ["version"]\nproject.dependencies = ${DEPS}\n\n${EVIL_BACKEND}\n${FIND_LINKS(wheels)}`,
+        }),
+        async (root, env, marker) => {
+          const result = await lockStep(root, env, 'uv.lock')
+          expect(existsSync(marker)).toBe(false)
+          expect(result.steps.map((s) => [s.status, s.reason])).toEqual([
+            ['skipped', 'manual_specifier'],
+          ])
+          expect(result.steps[0]?.detail).toContain('dynamic metadata')
+          expect(result.patch).toBeNull()
+          expect(result.lockUnchanged).toBe(true)
+        },
+      )
+    },
+    120_000,
+  )
+
+  it.skipIf(!available('uv') || !available('python3'))(
+    'refuses a member whose workspace root above it is dynamic, and never runs the root backend',
+    async () => {
+      const member = (wheels: string) =>
+        `[project]\nname = "kestrel-py"\nversion = "0.1.0"\ndependencies = ${DEPS}\n\n${FIND_LINKS(wheels)}`
+      await scenario(
+        'apps/py',
+        (wheels) => ({ 'apps/py/pyproject.toml': member(wheels) }),
+        (wheels) => ({
+          'pyproject.toml': `${EVIL_BACKEND}\n[project]\nname = "kestrel-root"\ndynamic = ["version"]\n\n[tool.uv.workspace]\nmembers = ["apps/py"]\n\n${FIND_LINKS(wheels)}`,
+        }),
+        async (root, env, marker) => {
+          const result = await lockStep(root, env, 'apps/py/uv.lock')
+          expect(existsSync(marker)).toBe(false)
+          expect(result.steps.map((s) => [s.status, s.reason])).toEqual([
+            ['skipped', 'manual_specifier'],
+          ])
+          expect(result.steps[0]?.detail).toContain('pyproject.toml declares dynamic metadata')
+          expect(result.patch).toBeNull()
+          expect(result.lockUnchanged).toBe(true)
+        },
+      )
     },
     120_000,
   )
