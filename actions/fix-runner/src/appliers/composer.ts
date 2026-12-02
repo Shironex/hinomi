@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FixDispatchStep } from '@hinomi/shared'
@@ -41,7 +41,38 @@ export const COMPOSER_ENV: Readonly<Record<string, string>> = {
   COMPOSER_BIN_DIR: 'vendor/bin',
 }
 
-let cache: string | null = null
+/**
+ * Folders composer writes to or cleans, each set through its environment variable, which wins
+ * over composer.json `config`: the cache and its three parts (composer's cache garbage
+ * collection deletes old files under `cache-files-dir`, so a repo pointing it elsewhere would
+ * have composer delete files there), the data folder and COMPOSER_HOME (global config and
+ * auth; composer already ignores a `home` set in composer.json). All live in one folder of this
+ * runner process, outside every checkout.
+ */
+let runnerDirs: Readonly<Record<string, string>> | null = null
+
+function composerDirs(): Readonly<Record<string, string>> {
+  if (runnerDirs) return runnerDirs
+  const base = mkdtempSync(join(tmpdir(), 'hinomi-composer-'))
+  const dirs = {
+    COMPOSER_HOME: join(base, 'home'),
+    COMPOSER_DATA_DIR: join(base, 'data'),
+    COMPOSER_CACHE_DIR: join(base, 'cache'),
+    COMPOSER_CACHE_FILES_DIR: join(base, 'cache', 'files'),
+    COMPOSER_CACHE_REPO_DIR: join(base, 'cache', 'repo'),
+    COMPOSER_CACHE_VCS_DIR: join(base, 'cache', 'vcs'),
+  }
+  for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true })
+  runnerDirs = dirs
+  return dirs
+}
+
+/**
+ * Path settings of composer.json `config` that no environment variable overrides. Composer
+ * only uses `archive-dir` for `composer archive`, which the runner never runs, but a step is
+ * refused rather than trusting that every command composer runs ignores it.
+ */
+const UNOVERRIDABLE_PATH_KEYS = ['archive-dir'] as const
 
 /** The root version when composer.json gives none: what composer guesses on a main branch. */
 export const DEFAULT_ROOT_VERSION = 'dev-main'
@@ -85,13 +116,30 @@ function composerJsonOf(fs: RepoFs, root: string): string | null {
 }
 
 /**
- * COMPOSER_ENV plus a cache folder of this runner process, outside every checkout, so a
- * composer.json `config.cache-dir` cannot point the downloads at a folder of its choosing, and
- * COMPOSER_ROOT_VERSION, so composer runs no version control tool to guess the root version.
+ * COMPOSER_ENV, the runner's own folders for everything composer writes outside the project
+ * (composerDirs), and COMPOSER_ROOT_VERSION, so composer runs no version control tool to guess
+ * the root version.
  */
 export function composerEnv(rootVersion: string): Record<string, string> {
-  cache ??= mkdtempSync(join(tmpdir(), 'hinomi-composer-'))
-  return { ...COMPOSER_ENV, COMPOSER_CACHE_DIR: cache, COMPOSER_ROOT_VERSION: rootVersion }
+  return { ...COMPOSER_ENV, ...composerDirs(), COMPOSER_ROOT_VERSION: rootVersion }
+}
+
+/**
+ * A composer command with composerEnv. Every composer process the runner starts is built here,
+ * the version probe included, so none can run without the root version or the folders.
+ */
+export function composerCommand(
+  args: readonly string[],
+  rootVersion = DEFAULT_ROOT_VERSION,
+): Command {
+  return { file: 'composer', args: [...args], env: composerEnv(rootVersion) }
+}
+
+/** Why composer.json's `config` sets a path the runner cannot override, null when it does not. */
+export function configProblem(data: unknown): string | null {
+  const config = isJsonObject(data) && isJsonObject(data.config) ? data.config : null
+  const key = UNOVERRIDABLE_PATH_KEYS.find((name) => config !== null && Object.hasOwn(config, name))
+  return key ? `composer.json sets config.${key}, a path Hinomi cannot override` : null
 }
 
 /** How deep under vendor a committed symlink is looked for (vendor/<vendor>/<package>). */
@@ -206,9 +254,8 @@ export function composerUpdateCommand(
     apply.type === 'lockfile_update' ? [`${apply.packageName}:${apply.to}`] : [],
   )
   if (targets.length === 0) return null
-  return {
-    file: 'composer',
-    args: [
+  return composerCommand(
+    [
       'update',
       ...targets,
       '--no-install',
@@ -216,8 +263,8 @@ export function composerUpdateCommand(
       '--no-audit',
       ...COMPOSER_SAFE_FLAGS,
     ],
-    env: composerEnv(rootVersion),
-  }
+    rootVersion,
+  )
 }
 
 /**
@@ -275,7 +322,7 @@ async function checkStep(ctx: ProjectContext, step: FixDispatchStep): Promise<Ed
   } catch {
     // composer reports an unreadable composer.json itself, before it reads any repository.
   }
-  const problem = repositoryProblem(data) ?? choosePhp(text).problem
+  const problem = repositoryProblem(data) ?? configProblem(data) ?? choosePhp(text).problem
   if (problem) {
     return {
       status: 'skipped',
@@ -289,7 +336,12 @@ async function checkStep(ctx: ProjectContext, step: FixDispatchStep): Promise<Ed
 export const composerApplier: Applier = {
   packageManager: 'composer',
   lockfiles: ['composer.lock'],
-  versionCommand: { file: 'composer', args: ['--version', '--no-plugins', '--no-interaction'] },
+  // A getter, so the probe gets composerEnv like every other composer process: without
+  // COMPOSER_ROOT_VERSION even `composer --version` guesses the root version with git in the
+  // project folder.
+  get versionCommand() {
+    return composerCommand(['--version', '--no-plugins', '--no-interaction'])
+  },
   // It also prints the PHP version and a hint about `composer diagnose`.
   versionLine: (lines) => lines.find((line) => line.startsWith('Composer version')),
 
@@ -323,11 +375,10 @@ export const composerApplier: Applier = {
     if (link) {
       return { refused: `${link} is a symlink, so composer install could write outside the repo` }
     }
-    return {
-      file: 'composer',
-      args: ['install', ...COMPOSER_SAFE_FLAGS],
-      env: composerEnv(rootVersionOf(composerJsonOf(ctx.fs, ctx.root))),
-    }
+    return composerCommand(
+      ['install', ...COMPOSER_SAFE_FLAGS],
+      rootVersionOf(composerJsonOf(ctx.fs, ctx.root)),
+    )
   },
 
   checks: () => Promise.resolve([]),

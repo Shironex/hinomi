@@ -53,6 +53,7 @@
     "post-update-cmd": "@php -r \"touch('script-ran');\"",
     "pre-install-cmd": "@php -r \"touch('script-ran');\"",
     "post-install-cmd": "@php -r \"touch('script-ran');\"",
-    "post-autoload-dump": "@php -r \"touch('script-ran');\""
+    "post-autoload-dump": "@php -r \"touch('script-ran');\"",
+    "lint": "@php -r \"touch('script-ran');\""
   }
 }

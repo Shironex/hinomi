@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { access, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -16811,7 +16811,23 @@ const COMPOSER_ENV = {
 	COMPOSER_VENDOR_DIR: "vendor",
 	COMPOSER_BIN_DIR: "vendor/bin"
 };
-let cache = null;
+let runnerDirs = null;
+function composerDirs() {
+	if (runnerDirs) return runnerDirs;
+	const base = mkdtempSync(join(tmpdir(), "hinomi-composer-"));
+	const dirs = {
+		COMPOSER_HOME: join(base, "home"),
+		COMPOSER_DATA_DIR: join(base, "data"),
+		COMPOSER_CACHE_DIR: join(base, "cache"),
+		COMPOSER_CACHE_FILES_DIR: join(base, "cache", "files"),
+		COMPOSER_CACHE_REPO_DIR: join(base, "cache", "repo"),
+		COMPOSER_CACHE_VCS_DIR: join(base, "cache", "vcs")
+	};
+	for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
+	runnerDirs = dirs;
+	return dirs;
+}
+const UNOVERRIDABLE_PATH_KEYS = ["archive-dir"];
 const DEFAULT_ROOT_VERSION = "dev-main";
 const ROOT_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 function rootVersionOf(composerJson) {
@@ -16835,12 +16851,23 @@ function composerJsonOf(fs, root) {
 	}
 }
 function composerEnv(rootVersion) {
-	cache ??= mkdtempSync(join(tmpdir(), "hinomi-composer-"));
 	return {
 		...COMPOSER_ENV,
-		COMPOSER_CACHE_DIR: cache,
+		...composerDirs(),
 		COMPOSER_ROOT_VERSION: rootVersion
 	};
+}
+function composerCommand(args, rootVersion = DEFAULT_ROOT_VERSION) {
+	return {
+		file: "composer",
+		args: [...args],
+		env: composerEnv(rootVersion)
+	};
+}
+function configProblem(data) {
+	const config = isJsonObject(data) && isJsonObject(data.config) ? data.config : null;
+	const key = UNOVERRIDABLE_PATH_KEYS.find((name) => config !== null && Object.hasOwn(config, name));
+	return key ? `composer.json sets config.${key}, a path Hinomi cannot override` : null;
 }
 const VENDOR_DEPTH = 2;
 function vendorSymlink(fs, root) {
@@ -16920,18 +16947,14 @@ async function lockedPackages(ctx, name) {
 function composerUpdateCommand(steps, rootVersion = DEFAULT_ROOT_VERSION) {
 	const targets = steps.flatMap(({ apply }) => apply.type === "lockfile_update" ? [`${apply.packageName}:${apply.to}`] : []);
 	if (targets.length === 0) return null;
-	return {
-		file: "composer",
-		args: [
-			"update",
-			...targets,
-			"--no-install",
-			"--minimal-changes",
-			"--no-audit",
-			...COMPOSER_SAFE_FLAGS
-		],
-		env: composerEnv(rootVersion)
-	};
+	return composerCommand([
+		"update",
+		...targets,
+		"--no-install",
+		"--minimal-changes",
+		"--no-audit",
+		...COMPOSER_SAFE_FLAGS
+	], rootVersion);
 }
 const READ_ONLY_REPOSITORY_TYPES = /* @__PURE__ */ new Set(["composer", "package"]);
 const PACKAGIST_KEYS = /* @__PURE__ */ new Set(["packagist", "packagist.org"]);
@@ -16964,7 +16987,7 @@ async function checkStep$1(ctx, step) {
 	try {
 		data = text === null ? null : parseJsonFile(text).data;
 	} catch {}
-	const problem = repositoryProblem(data) ?? choosePhp(text).problem;
+	const problem = repositoryProblem(data) ?? configProblem(data) ?? choosePhp(text).problem;
 	if (problem) return {
 		status: "skipped",
 		reason: "manual_specifier",
@@ -16978,13 +17001,12 @@ async function checkStep$1(ctx, step) {
 const composerApplier = {
 	packageManager: "composer",
 	lockfiles: ["composer.lock"],
-	versionCommand: {
-		file: "composer",
-		args: [
+	get versionCommand() {
+		return composerCommand([
 			"--version",
 			"--no-plugins",
 			"--no-interaction"
-		]
+		]);
 	},
 	versionLine: (lines) => lines.find((line) => line.startsWith("Composer version")),
 	async resolvedVersions(ctx, name) {
@@ -17004,11 +17026,7 @@ const composerApplier = {
 	fullInstall(ctx) {
 		const link = vendorSymlink(ctx.fs, ctx.root);
 		if (link) return { refused: `${link} is a symlink, so composer install could write outside the repo` };
-		return {
-			file: "composer",
-			args: ["install", ...COMPOSER_SAFE_FLAGS],
-			env: composerEnv(rootVersionOf(composerJsonOf(ctx.fs, ctx.root)))
-		};
+		return composerCommand(["install", ...COMPOSER_SAFE_FLAGS], rootVersionOf(composerJsonOf(ctx.fs, ctx.root)));
 	},
 	checks: () => Promise.resolve([])
 };

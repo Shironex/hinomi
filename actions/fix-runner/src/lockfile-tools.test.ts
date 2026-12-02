@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   composerApplier,
   composerLockPackages,
+  configProblem,
   repositoryProblem,
   rootVersionOf,
 } from './appliers/composer.js'
@@ -460,17 +461,22 @@ describe('composer', () => {
       // install has no --no-audit (composer 2.11 refuses it); it audits only when asked.
       `composer install ${safe}`,
     ])
-    for (const call of exec.calls.slice(1)) {
+    // Every composer process, the version probe included, gets the whole environment.
+    for (const call of exec.calls) {
       expect(call.command.env).toMatchObject({
         COMPOSER_NO_AUDIT: '1',
         COMPOSER_VENDOR_DIR: 'vendor',
+        COMPOSER_BIN_DIR: 'vendor/bin',
         // No version in composer.json: composer must not guess it with git, hg, fossil or svn.
         COMPOSER_ROOT_VERSION: 'dev-main',
       })
-      // A cache outside the checkout, whatever composer.json's config.cache-dir says.
-      const cacheDir = call.command.env?.COMPOSER_CACHE_DIR ?? ''
-      expect(isAbsolute(cacheDir)).toBe(true)
-      expect(relative(root, cacheDir).startsWith('..')).toBe(true)
+      // Every folder composer writes to or cleans is outside the checkout, whatever
+      // composer.json's config says.
+      for (const key of COMPOSER_DIR_VARS) {
+        const dir = call.command.env?.[key] ?? ''
+        expect(isAbsolute(dir), key).toBe(true)
+        expect(relative(root, dir).startsWith('..'), key).toBe(true)
+      }
     }
     expect(times.requests).toEqual([`${PACKAGIST_API}kestrel/uri@1.2.4`])
     expect(result.patch?.files).toEqual(['composer.lock'])
@@ -500,6 +506,50 @@ describe('composer', () => {
       expect(times.requests).toEqual([])
     },
   )
+})
+
+const COMPOSER_DIR_VARS = [
+  'COMPOSER_HOME',
+  'COMPOSER_DATA_DIR',
+  'COMPOSER_CACHE_DIR',
+  'COMPOSER_CACHE_FILES_DIR',
+  'COMPOSER_CACHE_REPO_DIR',
+  'COMPOSER_CACHE_VCS_DIR',
+] as const
+
+describe('composer and a config path no environment variable overrides', () => {
+  it('refuses archive-dir before composer runs, and allows the overridden ones', async () => {
+    const outcome = async (config: Record<string, string>) => {
+      const root = await fixtureRepo('composer-project', async (dir) => {
+        const fs = nodeRepoFs(dir)
+        const json = JSON.parse((await fs.read('composer.json')) ?? '{}') as Record<string, unknown>
+        await fs.write('composer.json', JSON.stringify({ ...json, config }, null, 2))
+      })
+      const exec = fakeExec(() => ({ code: 0, output: '' }))
+      const ctx = {
+        fs: nodeRepoFs(root),
+        root: '.',
+        lockfile: 'composer.lock',
+        version: null,
+        publishTimes: mockPublishTimes({}),
+        exec,
+        now: NOW,
+      }
+      const result = await composerApplier.applyStep(
+        ctx,
+        toolStep(1, 'composer', 'kestrel/uri', '1.2.0', '1.2.4'),
+      )
+      return { result, calls: exec.calls.length }
+    }
+    expect(await outcome({ 'archive-dir': '/tmp/elsewhere' })).toMatchObject({
+      result: { status: 'skipped', reason: 'manual_specifier' },
+      calls: 0,
+    })
+    expect(configProblem({ config: { 'archive-dir': 'x' } })).toContain('config.archive-dir')
+    expect(
+      configProblem({ config: { 'cache-files-dir': '/tmp/elsewhere', 'data-dir': '/tmp/d' } }),
+    ).toBeNull()
+  })
 })
 
 describe('composer and repositories read with a version control tool', () => {

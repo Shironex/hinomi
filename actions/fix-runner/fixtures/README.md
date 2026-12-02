@@ -30,7 +30,10 @@ nothing here is ever installed (except by the real tool test). Every package nam
   from another repository, and a `pre-update-cmd` script that must never run.
 - `real-go`, `real-composer`: for the tests that run the real go and composer against a
   file:// module proxy and an inline package repository with zip dists whose update and install
-  scripts leave a marker, all written by the test itself.
+  scripts leave a marker, all written by the test itself. The composer project also has a custom
+  `lint` script: composer registers it as a command, which makes every composer command, even
+  `composer --version`, load the root package and guess its version unless
+  COMPOSER_ROOT_VERSION is set.
 - `dispatches`: dispatches the runner must refuse.
 - `selftest-npm`, `selftest-pnpm`, `selftest-dispatch.json`: what `.github/workflows/fix-selftest.yml`
   runs the reusable workflow against, inside this repo's own checkout. They pin the real package
