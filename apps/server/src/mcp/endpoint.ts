@@ -1,5 +1,5 @@
 import { MCP_PATH, currentTime, type ApiErrorCode, type McpSettingsDto } from '@hinomi/shared'
-import { createMcpHandler, validateOriginHeader } from '@modelcontextprotocol/server'
+import { createMcpHandler } from '@modelcontextprotocol/server'
 import { silentLogger, type Logger } from '../log.js'
 import { readNotifySettings } from '../notify/index.js'
 import type { Repositories } from '../repository/index.js'
@@ -12,7 +12,7 @@ import { bearerToken, verifyMcpToken } from './token.js'
 // The /mcp endpoint. Off by default and then a 404 like any unknown route. When on, every
 // request needs the bearer token; failures are counted per client address and an address with
 // too many is refused for a while. Requests from a browser page are refused unless the page is
-// this Hinomi's own public address, so a website cannot drive the endpoint (DNS rebinding);
+// this Hinomi's own public origin, so a website cannot drive the endpoint;
 // agents on the command line send no Origin and pass. The token is never logged.
 
 /** Largest request body read. A tool call is a few hundred bytes. */
@@ -63,15 +63,25 @@ function failure(
   return json(status, { error: { code, message } }, headers)
 }
 
-/** The hostnames a browser Origin may have: only this Hinomi's public address, when set. */
-function allowedOriginHosts(repositories: Repositories): string[] {
-  const base = readNotifySettings(repositories.settings).publicBaseUrl
-  if (!base) return []
+/** `scheme://host[:port]` with the default port dropped; null for `null` and anything else. */
+function originOf(value: string): string | null {
   try {
-    return [new URL(base).hostname]
+    const origin = new URL(value).origin
+    return origin === 'null' ? null : origin
   } catch {
-    return []
+    return null
   }
+}
+
+/**
+ * No Origin (a command line agent) passes. A browser Origin must be this Hinomi's public address
+ * exactly: scheme, host and port, so `http://` or another port on the same name is refused.
+ */
+function originAllowed(header: string | null, repositories: Repositories): boolean {
+  if (header === null) return true
+  const origin = originOf(header)
+  const base = readNotifySettings(repositories.settings).publicBaseUrl
+  return origin !== null && base !== null && originOf(base) === origin
 }
 
 export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
@@ -129,11 +139,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     const config = settings.read()
     if (!config.enabled) return failure(404, 'not_found', 'No such API route')
 
-    const origin = validateOriginHeader(
-      request.headers.get('origin'),
-      allowedOriginHosts(repositories),
-    )
-    if (!origin.ok) {
+    if (!originAllowed(request.headers.get('origin'), repositories)) {
       noteFailure('origin not allowed', clientAddress)
       return failure(403, 'forbidden', 'Requests from a web page are not accepted here')
     }

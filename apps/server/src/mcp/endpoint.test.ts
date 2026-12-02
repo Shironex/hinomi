@@ -182,6 +182,19 @@ describe('MCP Origin check', () => {
     expect((await postMcp(api, LIST_TOOLS, { ...auth(token), origin: 'null' })).status).toBe(403)
   })
 
+  it('compares scheme, host and port, not only the host name', async () => {
+    const api = createTestApi()
+    const token = await enableMcp(api)
+    await api.call('PATCH', '/notifications/settings', {
+      publicBaseUrl: 'https://hinomi.example.dev:8443',
+    })
+    const from = (origin: string) => postMcp(api, LIST_TOOLS, { ...auth(token), origin })
+    expect((await from('https://hinomi.example.dev:8443')).status).toBe(200)
+    expect((await from('http://hinomi.example.dev:8443')).status).toBe(403)
+    expect((await from('https://hinomi.example.dev')).status).toBe(403)
+    expect((await from('https://hinomi.example.dev:9443')).status).toBe(403)
+  })
+
   it("accepts a page on this Hinomi's own public address", async () => {
     const api = createTestApi()
     const token = await enableMcp(api)
