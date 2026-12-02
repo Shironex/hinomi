@@ -33,8 +33,40 @@ const SEVERITY_WEIGHT: Record<Severity, number> = { critical: 4, high: 3, modera
 
 /** Longest advisory description a tool returns; the advisory URL has the rest. */
 const MAX_DESCRIPTION = 4000
-/** History events the finding tool returns, newest first. */
+/** History events the finding tool returns, the newest ones. */
 const MAX_HISTORY = 20
+/**
+ * Longest lists a tool returns inside one result. A list over its cap is cut, and the object
+ * that holds it gets `truncated`: the cut field names with their full lengths. Objects with
+ * nothing cut have no `truncated`, so it is only there when it matters.
+ */
+const MAX_DEPLOYMENTS = 50
+const MAX_PACKAGES = 200
+const MAX_SOURCES = 50
+/** Lists of one finding or package: advisories, lockfiles, versions, the dependency path. */
+const MAX_ITEMS = 50
+
+/** Field name to full length, for the lists cut in one object. */
+type Cut = Record<string, number>
+
+function cap<T>(list: readonly T[], max: number, name: string, cut: Cut): T[] {
+  if (list.length <= max) return [...list]
+  cut[name] = list.length
+  return list.slice(0, max)
+}
+
+function withCut<T extends object>(value: T, cut: Cut): T & { truncated?: Cut } {
+  return Object.keys(cut).length > 0 ? { ...value, truncated: cut } : value
+}
+
+/** Every array at the top of an evidence object, capped; the cut ones go in `cut` as `prefix.key`. */
+function capArrays<T extends object>(value: T, prefix: string, cut: Cut): T {
+  const out: Record<string, unknown> = {}
+  for (const [key, field] of Object.entries(value)) {
+    out[key] = Array.isArray(field) ? cap(field, MAX_ITEMS, `${prefix}.${key}`, cut) : field
+  }
+  return out as T
+}
 
 const iso = (date: Date | null) => (date ? date.toISOString() : null)
 
@@ -135,35 +167,40 @@ export function overview(deps: McpToolDeps) {
   const exposed = actionable.filter(isExposed)
   const lastScan = repositories.scanRuns.latest()
   const reposWithExposed = new Set(exposed.flatMap((r) => (r.repo ? [r.repo.id] : [])))
-  return {
-    exposed: { ...count(exposed), repos: reposWithExposed.size },
-    actionable: count(actionable),
-    withoutRepo: {
-      /** Actionable advisories on a deployment Hinomi could not map to a repo (image scan). */
-      actionable: actionable.filter((r) => r.repo === null).length,
-      exposed: exposed.filter((r) => r.repo === null).length,
+  const cut: Cut = {}
+  const sources = cap(allSourceHealth(repositories), MAX_SOURCES, 'sources', cut)
+  return withCut(
+    {
+      exposed: { ...count(exposed), repos: reposWithExposed.size },
+      actionable: count(actionable),
+      withoutRepo: {
+        /** Actionable advisories on a deployment Hinomi could not map to a repo (image scan). */
+        actionable: actionable.filter((r) => r.repo === null).length,
+        exposed: exposed.filter((r) => r.repo === null).length,
+      },
+      repos: repositories.repos.list().length,
+      deployments: repositories.deployments.list().length,
+      lastScan: lastScan
+        ? {
+            id: lastScan.id,
+            status: lastScan.status,
+            trigger: lastScan.trigger,
+            startedAt: iso(lastScan.startedAt),
+            finishedAt: iso(lastScan.finishedAt),
+          }
+        : null,
+      scan: scanStatus(repositories, deps.scheduler),
+      sources: sources.map((s) => ({
+        kind: s.kind,
+        name: s.name,
+        status: s.status,
+        lastOkAt: s.lastOkAt,
+        lastErrorAt: s.lastErrorAt,
+        lastError: s.lastError,
+      })),
     },
-    repos: repositories.repos.list().length,
-    deployments: repositories.deployments.list().length,
-    lastScan: lastScan
-      ? {
-          id: lastScan.id,
-          status: lastScan.status,
-          trigger: lastScan.trigger,
-          startedAt: iso(lastScan.startedAt),
-          finishedAt: iso(lastScan.finishedAt),
-        }
-      : null,
-    scan: scanStatus(repositories, deps.scheduler),
-    sources: allSourceHealth(repositories).map((s) => ({
-      kind: s.kind,
-      name: s.name,
-      status: s.status,
-      lastOkAt: s.lastOkAt,
-      lastErrorAt: s.lastErrorAt,
-      lastError: s.lastError,
-    })),
-  }
+    cut,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -228,31 +265,36 @@ export function listRepos(deps: McpToolDeps, input: ListReposInput) {
     for (const f of findings) for (const d of f.deployments) deployments.set(d.id, d)
     const plan = plans.ref(repo.id)
     const run = active.get(repo.id)
+    const cut: Cut = {}
+    const shown = cap([...deployments.values()], MAX_DEPLOYMENTS, 'deployments', cut)
     return {
       sort: { exposed: count(exposed), open: count(findings), kev, epss },
-      item: {
-        repo: toRepo(repo),
-        exposed: count(exposed),
-        findings: count(findings),
-        kev,
-        maxEpss: epss,
-        ecosystems: [...new Set(findings.map((f) => f.advisory!.ecosystem))].sort(),
-        packageCount: new Set(
-          findings.map((f) => `${f.advisory!.ecosystem}:${f.advisory!.packageName}`),
-        ).size,
-        deployments: [...deployments.values()].map(toDeployment),
-        fixPlan: plan
-          ? {
-              scanRunId: plan.scanRunId,
-              createdAt: plan.createdAt,
-              safeSteps: plan.summary.steps.safe,
-              riskySteps: plan.summary.steps.risky,
-              findingsCleared: plan.summary.findings.cleared,
-              packagesWithoutFix: plan.summary.unfixed,
-            }
-          : null,
-        activeFixRun: run ? toFixRun(run) : null,
-      },
+      item: withCut(
+        {
+          repo: toRepo(repo),
+          exposed: count(exposed),
+          findings: count(findings),
+          kev,
+          maxEpss: epss,
+          ecosystems: [...new Set(findings.map((f) => f.advisory!.ecosystem))].sort(),
+          packageCount: new Set(
+            findings.map((f) => `${f.advisory!.ecosystem}:${f.advisory!.packageName}`),
+          ).size,
+          deployments: shown.map(toDeployment),
+          fixPlan: plan
+            ? {
+                scanRunId: plan.scanRunId,
+                createdAt: plan.createdAt,
+                safeSteps: plan.summary.steps.safe,
+                riskySteps: plan.summary.steps.risky,
+                findingsCleared: plan.summary.findings.cleared,
+                packagesWithoutFix: plan.summary.unfixed,
+              }
+            : null,
+          activeFixRun: run ? toFixRun(run) : null,
+        },
+        cut,
+      ),
     }
   })
 
@@ -353,25 +395,57 @@ function toPackages(items: ReturnType<typeof toFindingItem>[]) {
   return [...byPackage.values()].map((group) => {
     const first = group[0]!
     const fixed = group.map((g) => g.fixedVersion)
-    return {
-      ecosystem: first.package.ecosystem,
-      name: first.package.name,
-      installed: [
-        ...new Set(group.flatMap((g) => (g.installedVersion ? [g.installedVersion] : []))),
-      ],
-      worstSeverity: group
-        .map((g) => g.severity)
-        .sort((a, b) => SEVERITY_WEIGHT[b] - SEVERITY_WEIGHT[a])[0]!,
-      exposed: group.some((g) => g.exposed),
-      findings: group.length,
-      advisories: group.map((g) => g.advisory.key),
-      /** Every advisory has a first patched version. */
-      fixAvailable: fixed.every((v) => v !== null),
-      planTarget: group.find((g) => g.planTarget !== null)?.planTarget ?? null,
-      lockfiles: [...new Set(group.flatMap((g) => g.lockfiles))],
-      relationship: group.find((g) => g.relationship !== 'unknown')?.relationship ?? 'unknown',
-    }
+    const cut: Cut = {}
+    return withCut(
+      {
+        ecosystem: first.package.ecosystem,
+        name: first.package.name,
+        installed: cap(
+          [...new Set(group.flatMap((g) => (g.installedVersion ? [g.installedVersion] : [])))],
+          MAX_ITEMS,
+          'installed',
+          cut,
+        ),
+        worstSeverity: group
+          .map((g) => g.severity)
+          .sort((a, b) => SEVERITY_WEIGHT[b] - SEVERITY_WEIGHT[a])[0]!,
+        exposed: group.some((g) => g.exposed),
+        findings: group.length,
+        advisories: cap(
+          group.map((g) => g.advisory.key),
+          MAX_ITEMS,
+          'advisories',
+          cut,
+        ),
+        /** Every advisory has a first patched version. */
+        fixAvailable: fixed.every((v) => v !== null),
+        planTarget: group.find((g) => g.planTarget !== null)?.planTarget ?? null,
+        lockfiles: cap(
+          [...new Set(group.flatMap((g) => g.lockfiles))],
+          MAX_ITEMS,
+          'lockfiles',
+          cut,
+        ),
+        relationship: group.find((g) => g.relationship !== 'unknown')?.relationship ?? 'unknown',
+      },
+      cut,
+    )
   })
+}
+
+/** One finding item as a tool returns it, its lists capped. */
+function cappedItem(item: ReturnType<typeof toFindingItem>) {
+  const cut: Cut = {}
+  return withCut(
+    {
+      ...item,
+      lockfiles: cap(item.lockfiles, MAX_ITEMS, 'lockfiles', cut),
+      dependencyPath:
+        item.dependencyPath && cap(item.dependencyPath, MAX_ITEMS, 'dependencyPath', cut),
+      deployments: cap(item.deployments, MAX_DEPLOYMENTS, 'deployments', cut),
+    },
+    cut,
+  )
 }
 
 /** Most urgent first: exposed, then severity, then the exposure rank. */
@@ -400,28 +474,38 @@ export function repoFindings(deps: McpToolDeps, input: RepoFindingsInput) {
     )
     .sort(byUrgency)
   const items = matching.map((r) => toFindingItem(r, plan))
-  const page = items.slice(input.offset, input.offset + input.limit)
+  const page = items.slice(input.offset, input.offset + input.limit).map(cappedItem)
   const end = input.offset + page.length
-  const deployments = repositories.deployments
-    .list()
-    .filter((d) => repositories.deployments.effectiveRepoIds(d.id).includes(repo.id))
-  return {
-    repo: toRepo(repo),
-    deployments: deployments.map(toDeployment),
-    fixPlan: plan
-      ? {
-          scanRunId: plan.scanRunId,
-          createdAt: plan.createdAt.toISOString(),
-          summary: plan.plan.summary,
-        }
-      : null,
-    total: items.length,
-    offset: input.offset,
-    limit: input.limit,
-    nextOffset: end < items.length ? end : null,
-    packages: toPackages(items),
-    findings: page,
-  }
+  const cut: Cut = {}
+  const deployments = cap(
+    repositories.deployments
+      .list()
+      .filter((d) => repositories.deployments.effectiveRepoIds(d.id).includes(repo.id)),
+    MAX_DEPLOYMENTS,
+    'deployments',
+    cut,
+  )
+  const packages = cap(toPackages(items), MAX_PACKAGES, 'packages', cut)
+  return withCut(
+    {
+      repo: toRepo(repo),
+      deployments: deployments.map(toDeployment),
+      fixPlan: plan
+        ? {
+            scanRunId: plan.scanRunId,
+            createdAt: plan.createdAt.toISOString(),
+            summary: plan.plan.summary,
+          }
+        : null,
+      total: items.length,
+      offset: input.offset,
+      limit: input.limit,
+      nextOffset: end < items.length ? end : null,
+      packages,
+      findings: page,
+    },
+    cut,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -437,69 +521,83 @@ export function finding(deps: McpToolDeps, id: number) {
   const entries = planEntriesFor(plan, id)
   const image = imageScanEvidenceSchema.safeParse(r.finding.evidence)
   const runs = r.repo ? repositories.fixRuns.listByRepo(r.repo.id, { limit: 1 }) : []
-  const history = repositories.findings.listEvents(id).map(toFindingEvent).slice(-MAX_HISTORY)
-  return {
-    id: r.finding.id,
-    kind: r.kind,
-    state: r.state,
-    stateReason: r.finding.stateReason,
-    stateUntil: iso(r.finding.stateUntil),
-    deferred: isDeferred(r, now),
-    actionable: isActionable(r, now),
-    exposed: isActionable(r, now) && isExposed(r),
-    tier: tierOf(r),
-    factors: r.factors,
-    rank: r.rank,
-    repo: r.repo ? toRepo(r.repo) : null,
-    deployments: r.deployments.map(toDeployment),
-    advisory: advisory
-      ? {
-          key: advisory.advisoryKey,
-          ghsaId: advisory.ghsaId,
-          cveIds: advisory.cveIds,
-          aliases: advisory.aliases,
-          ecosystem: advisory.ecosystem,
-          packageName: advisory.packageName,
-          severity: advisory.severity,
-          cvssScore: advisory.cvssScore,
-          cvssVector: advisory.cvssVector,
-          summary: advisory.summary,
-          description:
-            advisory.description && advisory.description.length > MAX_DESCRIPTION
-              ? `${advisory.description.slice(0, MAX_DESCRIPTION)}...`
-              : advisory.description,
-          url: advisory.url,
-          vulnerableRanges: advisory.vulnerableRanges,
-          firstPatchedVersion: advisory.firstPatchedVersion,
-          publishedAt: iso(advisory.publishedAt),
-          withdrawnAt: iso(advisory.withdrawnAt),
-        }
-      : null,
-    ...exploitOf(r),
-    installedVersion: r.finding.installedVersion,
-    dependency: {
-      scope: r.finding.scope,
-      relationship: relationshipOf(r, plan),
-      lockfiles: r.finding.manifestPaths,
-      path: r.finding.dependencyPath ?? null,
+  const cut: Cut = {}
+  const events = repositories.findings.listEvents(id).map(toFindingEvent)
+  if (events.length > MAX_HISTORY) cut.history = events.length
+  const history = events.slice(-MAX_HISTORY)
+  const guard = toFindingGuard(r)
+  return withCut(
+    {
+      id: r.finding.id,
+      kind: r.kind,
+      state: r.state,
+      stateReason: r.finding.stateReason,
+      stateUntil: iso(r.finding.stateUntil),
+      deferred: isDeferred(r, now),
+      actionable: isActionable(r, now),
+      exposed: isActionable(r, now) && isExposed(r),
+      tier: tierOf(r),
+      factors: r.factors,
+      rank: r.rank,
+      repo: r.repo ? toRepo(r.repo) : null,
+      deployments: cap(r.deployments, MAX_DEPLOYMENTS, 'deployments', cut).map(toDeployment),
+      advisory: advisory
+        ? {
+            key: advisory.advisoryKey,
+            ghsaId: advisory.ghsaId,
+            cveIds: cap(advisory.cveIds, MAX_ITEMS, 'advisory.cveIds', cut),
+            aliases: cap(advisory.aliases, MAX_ITEMS, 'advisory.aliases', cut),
+            ecosystem: advisory.ecosystem,
+            packageName: advisory.packageName,
+            severity: advisory.severity,
+            cvssScore: advisory.cvssScore,
+            cvssVector: advisory.cvssVector,
+            summary: advisory.summary,
+            description:
+              advisory.description && advisory.description.length > MAX_DESCRIPTION
+                ? `${advisory.description.slice(0, MAX_DESCRIPTION)}...`
+                : advisory.description,
+            url: advisory.url,
+            vulnerableRanges: cap(
+              advisory.vulnerableRanges,
+              MAX_ITEMS,
+              'advisory.vulnerableRanges',
+              cut,
+            ),
+            firstPatchedVersion: advisory.firstPatchedVersion,
+            publishedAt: iso(advisory.publishedAt),
+            withdrawnAt: iso(advisory.withdrawnAt),
+          }
+        : null,
+      ...exploitOf(r),
+      installedVersion: r.finding.installedVersion,
+      dependency: {
+        scope: r.finding.scope,
+        relationship: relationshipOf(r, plan),
+        lockfiles: cap(r.finding.manifestPaths, MAX_ITEMS, 'dependency.lockfiles', cut),
+        path: r.finding.dependencyPath
+          ? cap(r.finding.dependencyPath, MAX_ITEMS, 'dependency.path', cut)
+          : null,
+      },
+      reportedBy: r.finding.reportedBy,
+      patchedInLockfile: r.patchedInLockfile,
+      blindSpotType: r.finding.blindSpotType,
+      guard: guard && { ...guard, evidence: capArrays(guard.evidence, 'guard.evidence', cut) },
+      imageScan: image.success ? image.data : null,
+      fixPlan: plan
+        ? {
+            scanRunId: plan.scanRunId,
+            createdAt: plan.createdAt.toISOString(),
+            steps: cap(entries.steps, MAX_ITEMS, 'fixPlan.steps', cut),
+            unfixed: cap(entries.unfixed, MAX_ITEMS, 'fixPlan.unfixed', cut),
+          }
+        : null,
+      latestFixRun: runs[0] ? toFixRun(runs[0]) : null,
+      firstSeenAt: iso(r.finding.firstSeenAt),
+      lastSeenAt: iso(r.finding.lastSeenAt),
+      fixedAt: iso(r.finding.fixedAt),
+      history,
     },
-    reportedBy: r.finding.reportedBy,
-    patchedInLockfile: r.patchedInLockfile,
-    blindSpotType: r.finding.blindSpotType,
-    guard: toFindingGuard(r),
-    imageScan: image.success ? image.data : null,
-    fixPlan: plan
-      ? {
-          scanRunId: plan.scanRunId,
-          createdAt: plan.createdAt.toISOString(),
-          steps: entries.steps,
-          unfixed: entries.unfixed,
-        }
-      : null,
-    latestFixRun: runs[0] ? toFixRun(runs[0]) : null,
-    firstSeenAt: iso(r.finding.firstSeenAt),
-    lastSeenAt: iso(r.finding.lastSeenAt),
-    fixedAt: iso(r.finding.fixedAt),
-    history,
-  }
+    cut,
+  )
 }
