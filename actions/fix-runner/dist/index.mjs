@@ -6451,6 +6451,8 @@ const API_ERROR_CODES = [
 	"unsupported_media_type",
 	"unauthorized",
 	"forbidden",
+	"cross_site_request",
+	"host_not_allowed",
 	"not_found",
 	"conflict",
 	"rate_limited",
