@@ -217,7 +217,9 @@ export function evidenceSummary(evidence: GuardEvidence, level?: GuardResult | n
     }
     case 'archived_deployed': {
       const bad = evidence.repos.filter((r) => r.result === 'fail' && !r.turnedOff)
-      const first = bad[0] ?? evidence.repos[0]
+      // None archived but the level is unknown: say which repo could not be read, not "none archived".
+      const unread = level === 'unknown' ? evidence.repos.find((r) => r.result === 'unknown') : null
+      const first = bad[0] ?? unread ?? evidence.repos[0]
       if (!first) return evidence.reason ?? 'Runs no repo'
       const name = first.renamedTo ?? first.repo
       const more = bad.length > 1 ? ` and ${bad.length - 1} more` : ''
