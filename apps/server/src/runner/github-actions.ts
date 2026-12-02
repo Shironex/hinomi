@@ -1,5 +1,6 @@
 import {
   DEFAULT_CALLER_WORKFLOW,
+  LATEST_FIX_WORKFLOW,
   currentTime,
   type EncodedFixDispatch,
   type FixPayloadCompressor,
@@ -7,7 +8,7 @@ import {
 import type { RepoRow } from '../db/schema.js'
 import type { Repositories } from '../repository/index.js'
 import { GithubError, dispatchWorkflow } from '../sources/github/index.js'
-import { callerIsCurrent, type LatestFixWorkflow } from './caller.js'
+import { callerTakesNewerPackageManagers, type LatestFixWorkflow } from './caller.js'
 import { clipReason as clip, finishDispatch, isRefusal, prepareDispatch } from './dispatch.js'
 import type { RunnerGithubFor } from './github.js'
 import type { FixRunDispatchOutcome, FixRunDispatchRequest, FixRunner } from './runner.js'
@@ -78,8 +79,12 @@ export interface GithubActionsRunnerOptions {
   now?: () => Date
   /** The correlation id sent as `run_id`. Random by default. */
   correlationId?: () => string
-  /** The release callers should pin; LATEST_FIX_WORKFLOW by default (tests set one). */
-  latest?: LatestFixWorkflow | null
+  /**
+   * The release callers should pin, asked per dispatch. The service passes the same resolver
+   * its runner status uses, so a dispatch and the status agree on whether the caller takes go,
+   * uv, pip and composer steps. LATEST_FIX_WORKFLOW when absent.
+   */
+  latest?: () => Promise<LatestFixWorkflow | null>
 }
 
 export class GithubActionsRunner implements FixRunner {
@@ -97,13 +102,13 @@ export class GithubActionsRunner implements FixRunner {
     const prepared = await prepareDispatch(
       {
         ...this.#options,
-        newerPackageManagers: (source, meta) =>
-          callerIsCurrent(source.client, {
+        newerPackageManagers: async (source, meta) =>
+          callerTakesNewerPackageManagers(source.client, {
             owner: meta.owner,
             name: meta.name,
             workflow,
             ref: meta.defaultBranch,
-            latest: this.#options.latest,
+            latest: this.#options.latest ? await this.#options.latest() : LATEST_FIX_WORKFLOW,
           }),
       },
       this.kind,

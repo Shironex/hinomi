@@ -213,14 +213,18 @@ export const runnerKindOf = (status: Pick<RunnerStatus, 'settings'> | undefined)
 
 /**
  * Whether the repo's runner takes go, uv, pip and composer steps, as the server decides it: the
- * local runner always (it is this server's own action), a GitHub Actions caller only when it is
- * pinned to the latest release, a webhook runner never. The others get those steps left out.
+ * local runner always (it is this server's own action), a GitHub Actions caller when the server
+ * says so (pinned to the latest release, and that release takes them), a webhook runner never.
+ * The others get those steps left out.
  */
 export const takesNewerPackageManagers = (
   status: Pick<RunnerStatus, 'settings' | 'caller'> | undefined,
 ): boolean => {
   const kind = runnerKindOf(status)
-  return kind === 'local' || (kind === 'github_actions' && status?.caller.state === 'current')
+  return (
+    kind === 'local' ||
+    (kind === 'github_actions' && status?.caller.takesNewerPackageManagers === true)
+  )
 }
 
 /** Where the runner kinds are described, for the settings and the runner panel. */

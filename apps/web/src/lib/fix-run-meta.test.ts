@@ -202,13 +202,18 @@ describe('previewPlan with go, uv, pip or composer steps', () => {
   })
 
   it('knows which runners take them', () => {
-    const status = (kind: 'github_actions' | 'local' | 'webhook', state: string) =>
-      ({ settings: { kind }, caller: { state } }) as Parameters<typeof takesNewerPackageManagers>[0]
+    const status = (kind: 'github_actions' | 'local' | 'webhook', state: string, takes?: boolean) =>
+      ({
+        settings: { kind },
+        caller: { state, ...(takes !== undefined && { takesNewerPackageManagers: takes }) },
+      }) as Parameters<typeof takesNewerPackageManagers>[0]
     expect(takesNewerPackageManagers(status('local', 'missing'))).toBe(true)
-    expect(takesNewerPackageManagers(status('github_actions', 'current'))).toBe(true)
-    expect(takesNewerPackageManagers(status('github_actions', 'outdated'))).toBe(false)
-    expect(takesNewerPackageManagers(status('github_actions', 'pinned'))).toBe(false)
-    expect(takesNewerPackageManagers(status('webhook', 'current'))).toBe(false)
+    expect(takesNewerPackageManagers(status('github_actions', 'current', true))).toBe(true)
+    // Pinned to the latest release, but one from before these steps (or an older server).
+    expect(takesNewerPackageManagers(status('github_actions', 'current', false))).toBe(false)
+    expect(takesNewerPackageManagers(status('github_actions', 'current'))).toBe(false)
+    expect(takesNewerPackageManagers(status('github_actions', 'outdated', false))).toBe(false)
+    expect(takesNewerPackageManagers(status('webhook', 'current', true))).toBe(false)
     expect(takesNewerPackageManagers(undefined)).toBe(false)
   })
 })

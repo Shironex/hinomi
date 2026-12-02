@@ -14382,7 +14382,8 @@ const runnerCallerSchema = object({
 	missingInputs: array(string()),
 	message: string(),
 	passesAgentSecret: boolean().optional(),
-	template: string()
+	template: string(),
+	takesNewerPackageManagers: boolean().optional()
 });
 const fixRunPreviousPrSchema = object({
 	runId: id,

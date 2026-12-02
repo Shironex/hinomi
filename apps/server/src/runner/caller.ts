@@ -4,6 +4,7 @@ import {
   FIX_WORKFLOW,
   LATEST_FIX_WORKFLOW,
   MAJORS_AGENT_SECRET,
+  releaseTakesNewerPackageManagers,
   renderCallerWorkflow,
   type RunnerMajorsAgent,
   type RunnerCaller,
@@ -25,11 +26,17 @@ export interface LatestFixWorkflow {
 const SHA = /^[a-f0-9]{40}$/
 
 /** The facts of a caller file derived from its state, for the status. */
-function callerFacts(state: RunnerCallerState, ref: string | null) {
+function callerFacts(
+  state: RunnerCallerState,
+  ref: string | null,
+  latest: LatestFixWorkflow | null,
+) {
   return {
     present: state !== 'missing' && state !== 'unknown',
     pinnedSha: ref !== null && SHA.test(ref) ? ref : null,
     outdated: state === 'outdated',
+    takesNewerPackageManagers:
+      state === 'current' && releaseTakesNewerPackageManagers(latest?.version),
   }
 }
 
@@ -150,7 +157,7 @@ export function unknownCaller(
     state: 'unknown',
     path: `${CALLER_WORKFLOW_DIR}/${workflow}`,
     ref: null,
-    ...callerFacts('unknown', null),
+    ...callerFacts('unknown', null, latest),
     latestSha: latest?.sha ?? null,
     missingInputs: [],
     message,
@@ -195,7 +202,7 @@ export async function readCaller(
       ...base,
       state: 'missing',
       ref: null,
-      ...callerFacts('missing', null),
+      ...callerFacts('missing', null, latest),
       missingInputs: [],
       passesAgentSecret: false,
       message: messageFor('missing', path, null, []),
@@ -205,22 +212,21 @@ export async function readCaller(
   return {
     ...base,
     ...inspected,
-    ...callerFacts(inspected.state, inspected.ref),
+    ...callerFacts(inspected.state, inspected.ref, latest),
     message: messageFor(inspected.state, path, inspected.ref, inspected.missingInputs),
   }
 }
 
 /**
- * Whether the caller runs a workflow that takes every package manager this server plans for:
- * only when it is pinned to the latest release's commit (`current`). A caller pinned to another
- * commit, a moving ref, or one that could not be read may run a workflow from before go, uv,
- * pip and composer, which would refuse the whole dispatch.
+ * Whether the caller runs a workflow that takes go, uv, pip and composer steps: only when it is
+ * pinned to the latest release's commit (`current`) and that release is
+ * NEWER_PACKAGE_MANAGERS_RELEASE or later. A caller pinned to another commit, a moving ref, or
+ * one that could not be read, and every caller while the latest release predates those steps,
+ * may run a workflow that would refuse the whole dispatch.
  */
-export async function callerIsCurrent(
+export async function callerTakesNewerPackageManagers(
   client: GithubClient,
   options: ReadCallerOptions,
 ): Promise<boolean> {
-  const latest = options.latest === undefined ? LATEST_FIX_WORKFLOW : options.latest
-  if (!latest) return false
-  return (await readCaller(client, { ...options, latest })).state === 'current'
+  return (await readCaller(client, options)).takesNewerPackageManagers === true
 }
