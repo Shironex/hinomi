@@ -15120,10 +15120,13 @@ function removeComposerDirs() {
 	if (!runnerDirs) return;
 	const { base } = runnerDirs;
 	runnerDirs = null;
-	rmSync(base, {
-		recursive: true,
-		force: true
-	});
+	try {
+		rmSync(base, {
+			recursive: true,
+			force: true,
+			maxRetries: 3
+		});
+	} catch {}
 }
 const UNOVERRIDABLE_PATH_KEYS = ["archive-dir"];
 const BUMP_KEY = "bump-after-update";
@@ -18209,13 +18212,10 @@ var ApplyRun = class {
 		for (const [index, path] of guarded.entries()) {
 			const after = await this.deps.fs.readBytes(path);
 			const was = before[index] ?? null;
-			if (was === null ? after !== null : after === null || !was.equals(after)) {
-				outputs.push(`the lockfile install changed ${path}, which it must leave as it was`);
-				return {
-					ok: false,
-					output: outputs.join("\n")
-				};
-			}
+			if (was === null ? after !== null : after === null || !was.equals(after)) return {
+				ok: false,
+				output: [`error: the lockfile install changed ${path}, which it must leave as it was`, ...outputs].join("\n")
+			};
 		}
 		return {
 			ok: true,

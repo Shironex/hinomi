@@ -77,7 +77,11 @@ export function removeComposerDirs(): void {
   if (!runnerDirs) return
   const { base } = runnerDirs
   runnerDirs = null
-  rmSync(base, { recursive: true, force: true })
+  try {
+    rmSync(base, { recursive: true, force: true, maxRetries: 3 })
+  } catch {
+    // Best effort: a folder left in the runner's temp dir must not fail a finished step.
+  }
 }
 
 /**
