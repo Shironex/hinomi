@@ -16996,6 +16996,25 @@ function composerUpdateCommand(steps) {
 		env: composerEnv()
 	};
 }
+const READ_ONLY_REPOSITORY_TYPES = /* @__PURE__ */ new Set(["composer", "package"]);
+const PACKAGIST_KEYS = /* @__PURE__ */ new Set(["packagist", "packagist.org"]);
+function repositoryProblem(data) {
+	if (!isJsonObject(data) || data.repositories === void 0) return null;
+	const { repositories } = data;
+	const entries = Array.isArray(repositories) ? repositories.map((entry) => [null, entry]) : isJsonObject(repositories) ? Object.entries(repositories) : [[null, repositories]];
+	for (const [key, entry] of entries) {
+		if (key !== null && PACKAGIST_KEYS.has(key) && entry === false) continue;
+		if (isJsonObject(entry)) {
+			const keys = Object.keys(entry);
+			if (keys.length === 1 && PACKAGIST_KEYS.has(keys[0] ?? "") && entry[keys[0] ?? ""] === false) continue;
+			const type = typeof entry.type === "string" ? entry.type.toLowerCase() : null;
+			if (type !== null && READ_ONLY_REPOSITORY_TYPES.has(type)) continue;
+			return `composer.json declares a ${type ?? "untyped"} repository, which composer reads with a version control tool or from a folder the repo chooses`;
+		}
+		return "composer.json declares a repository Hinomi cannot read";
+	}
+	return null;
+}
 async function checkStep$2(ctx, step) {
 	const { apply } = step;
 	if (apply.type !== "lockfile_update" || apply.tool !== "composer") return {
@@ -17003,7 +17022,12 @@ async function checkStep$2(ctx, step) {
 		reason: "edit_failed",
 		detail: `${apply.type} is not a composer update`
 	};
-	const { problem } = choosePhp(await ctx.fs.read(repoJoin(ctx.root, "composer.json")));
+	const text = await ctx.fs.read(repoJoin(ctx.root, "composer.json"));
+	let data = null;
+	try {
+		data = text === null ? null : parseJsonFile(text).data;
+	} catch {}
+	const problem = repositoryProblem(data) ?? choosePhp(text).problem;
 	if (problem) return {
 		status: "skipped",
 		reason: "manual_specifier",

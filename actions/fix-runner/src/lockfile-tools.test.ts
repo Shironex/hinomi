@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import { parseFixResult, type FixDispatchStep } from '@hinomi/shared'
 import { describe, expect, it } from 'vitest'
-import { composerApplier, composerLockPackages } from './appliers/composer.js'
+import { composerApplier, composerLockPackages, repositoryProblem } from './appliers/composer.js'
 import { GO_ENV, parseGoMod } from './appliers/go.js'
 import { requirementPins } from './appliers/pip.js'
 import {
@@ -28,6 +28,7 @@ import {
 import { nodeRepoFs } from './repo-fs.js'
 import {
   FIXTURES,
+  NOW,
   argv,
   daysAgo,
   deps,
@@ -614,6 +615,59 @@ describe('composer', () => {
       expect(times.requests).toEqual([])
     },
   )
+})
+
+describe('composer and repositories read with a version control tool', () => {
+  it.each([
+    ['vcs', [{ type: 'vcs', url: './packages/uri' }]],
+    ['git', [{ type: 'git', url: 'https://example.dev/uri.git' }]],
+    ['hg', { uri: { type: 'hg', url: 'https://example.dev/uri' } }],
+    ['svn', [{ type: 'svn', url: 'https://example.dev/uri' }]],
+    ['fossil', [{ type: 'fossil', url: 'https://example.dev/uri' }]],
+    ['github', [{ type: 'github', url: 'https://example.dev/uri' }]],
+    ['path', [{ type: 'path', url: 'packages/*' }]],
+    ['artifact', [{ type: 'artifact', url: 'dist/' }]],
+    ['untyped', [{ url: 'https://example.dev/uri' }]],
+  ])('refuses a %s repository', (type, repositories) => {
+    expect(repositoryProblem({ repositories })).toContain(`a ${type} repository`)
+  })
+
+  it.each([
+    ['none', undefined],
+    ['Packagist turned off in a list', [{ 'packagist.org': false }]],
+    ['Packagist turned off in an object', { packagist: false }],
+    ['a composer repository', [{ type: 'composer', url: 'https://mirror.example.dev' }]],
+    [
+      'an inline package',
+      [{ type: 'package', package: { name: 'kestrel/uri', version: '1.0.0' } }],
+    ],
+  ])('takes %s', (_label, repositories) => {
+    expect(repositoryProblem(repositories === undefined ? {} : { repositories })).toBeNull()
+  })
+
+  it('refuses the step before composer runs, whatever the publish time', async () => {
+    const root = await fixtureRepo('composer-project', async (dir) => {
+      const fs = nodeRepoFs(dir)
+      const json = JSON.parse((await fs.read('composer.json')) ?? '{}') as Record<string, unknown>
+      const repositories = [{ type: 'path', url: 'packages/uri' }]
+      await fs.write('composer.json', JSON.stringify({ ...json, repositories }, null, 2))
+    })
+    const ctx = {
+      fs: nodeRepoFs(root),
+      root: '.',
+      lockfile: 'composer.lock',
+      version: null,
+      publishTimes: mockPublishTimes({}),
+      exec: fakeExec(() => ({ code: 0, output: '' })),
+      now: NOW,
+    }
+    const outcome = await composerApplier.applyStep(
+      ctx,
+      toolStep(1, 'composer', 'kestrel/uri', '1.2.0', '1.2.4'),
+    )
+    expect(outcome).toMatchObject({ status: 'skipped', reason: 'manual_specifier' })
+    expect(outcome.status !== 'edited' && outcome.detail).toContain('a path repository')
+  })
 })
 
 describe('composer and a PHP range no supported PHP satisfies', () => {
