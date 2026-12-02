@@ -148,7 +148,7 @@ A deployed repo with no advisory coverage is reported as a finding instead of st
 
 ### Notifications
 
-New or reopened critical and high findings on deployed repos, and new blind spots, go out right after a scan, with a daily digest for the rest. Channels: Discord, a generic webhook, and email over SMTP. See [docs/notifications.md](docs/notifications.md).
+New or reopened critical and high findings on deployed repos, and new blind spots, go out right after a scan, with a daily digest for the rest. Channels: Discord, Slack, Telegram, ntfy, Gotify, web push to your browser, a generic webhook (optionally signed with an HMAC secret), and email over SMTP. See [docs/notifications.md](docs/notifications.md).
 
 ## Quick start
 
