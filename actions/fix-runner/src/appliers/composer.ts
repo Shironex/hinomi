@@ -15,7 +15,9 @@ import type { Applier, EditOutcome, ProjectContext } from './types.js'
 // package is downloaded or installed. `--no-scripts` keeps the root composer.json scripts (and
 // every package script) from running and `--no-plugins` keeps plugins from loading, so no
 // package code runs. composer.json is not edited: a root requirement whose range excludes
-// `to` makes the update fail, and the step is reported as install_failed.
+// `to` makes the update fail, and the step is reported as install_failed. A composer.json
+// with a repository composer reads through git, hg, svn and the like, or from a folder or
+// archives of the repo's choosing, is refused before composer runs (repositoryProblem).
 
 /** Flags of every composer command the runner starts (install has no `--no-audit`). */
 export const COMPOSER_SAFE_FLAGS = [
@@ -173,6 +175,44 @@ export function composerUpdateCommand(steps: readonly FixDispatchStep[]): Comman
   }
 }
 
+/**
+ * Repository types composer reads without a version control tool: a composer repository
+ * (packages.json over HTTP or from a file) and inline package definitions. Every other type
+ * runs git, hg, svn, fossil or perforce, or reads a folder or archives the repo names (`vcs`,
+ * `git`, `github`, `gitlab`, `bitbucket`, `git-bitbucket`, `hg`, `svn`, `fossil`, `perforce`,
+ * `path`, `artifact`): a vcs or path repository pointing inside the checkout would have composer
+ * run git in a folder the repo chose, where a committed bare repository's config can name
+ * commands git runs.
+ */
+const READ_ONLY_REPOSITORY_TYPES = new Set(['composer', 'package'])
+
+/** Keys that turn Packagist off rather than add a repository: `{ "packagist.org": false }`. */
+const PACKAGIST_KEYS = new Set(['packagist', 'packagist.org'])
+
+/** Why composer.json's repositories could make composer run a VCS tool, null when they cannot. */
+export function repositoryProblem(data: unknown): string | null {
+  if (!isJsonObject(data) || data.repositories === undefined) return null
+  const { repositories } = data
+  const entries: [string | null, unknown][] = Array.isArray(repositories)
+    ? repositories.map((entry) => [null, entry])
+    : isJsonObject(repositories)
+      ? Object.entries(repositories)
+      : [[null, repositories]]
+  for (const [key, entry] of entries) {
+    if (key !== null && PACKAGIST_KEYS.has(key) && entry === false) continue
+    if (isJsonObject(entry)) {
+      const keys = Object.keys(entry)
+      if (keys.length === 1 && PACKAGIST_KEYS.has(keys[0] ?? '') && entry[keys[0] ?? ''] === false)
+        continue
+      const type = typeof entry.type === 'string' ? entry.type.toLowerCase() : null
+      if (type !== null && READ_ONLY_REPOSITORY_TYPES.has(type)) continue
+      return `composer.json declares a ${type ?? 'untyped'} repository, which composer reads with a version control tool or from a folder the repo chooses`
+    }
+    return 'composer.json declares a repository Hinomi cannot read'
+  }
+  return null
+}
+
 async function checkStep(ctx: ProjectContext, step: FixDispatchStep): Promise<EditOutcome> {
   const { apply } = step
   if (apply.type !== 'lockfile_update' || apply.tool !== 'composer') {
@@ -183,7 +223,14 @@ async function checkStep(ctx: ProjectContext, step: FixDispatchStep): Promise<Ed
     }
   }
   // Refused before composer runs, so neither the update nor the full install starts.
-  const { problem } = choosePhp(await ctx.fs.read(repoJoin(ctx.root, 'composer.json')))
+  const text = await ctx.fs.read(repoJoin(ctx.root, 'composer.json'))
+  let data: unknown = null
+  try {
+    data = text === null ? null : parseJsonFile(text).data
+  } catch {
+    // composer reports an unreadable composer.json itself, before it reads any repository.
+  }
+  const problem = repositoryProblem(data) ?? choosePhp(text).problem
   if (problem) {
     return {
       status: 'skipped',
