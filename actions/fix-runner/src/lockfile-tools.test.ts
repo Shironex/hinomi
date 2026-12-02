@@ -321,11 +321,17 @@ describe('requirements.txt', () => {
   it('finds exact pins with extras, markers, comments and hash continuations', () => {
     const text = readText(join(FIXTURES, 'pip-requirements'), 'requirements.txt')
     expect(
-      requirementPins(text).map((p) => [p.name, p.version, text.slice(p.start, p.end), p.hashed]),
+      requirementPins(text).map((p) => [
+        p.name,
+        p.version,
+        text.slice(p.start, p.end),
+        p.hashed,
+        p.marker,
+      ]),
     ).toEqual([
-      ['heron-web', '2.3.0', '2.3.0', false],
-      ['plover-sig', '1.0.2', '1.0.2', false],
-      ['wren-dom', '0.4.0', '0.4.0', true],
+      ['heron-web', '2.3.0', '2.3.0', false, 'python_version>="3.12"'],
+      ['plover-sig', '1.0.2', '1.0.2', false, ''],
+      ['wren-dom', '0.4.0', '0.4.0', true, ''],
     ])
     expect(requirementPins('kestrel===1.0.0\nheron >= 1\n')).toEqual([])
   })
@@ -421,6 +427,45 @@ describe('requirements.txt', () => {
     )
     expect(result.steps[0]).toMatchObject({ status: 'skipped', reason: 'too_new' })
     expect(times.requests).toEqual([])
+  })
+
+  async function markerRun(text: string) {
+    const root = await fixtureRepo('pip-requirements', async (dir) => {
+      await nodeRepoFs(dir).write('requirements.txt', text)
+    })
+    const { result } = await runApply(
+      inputs(dispatch([toolStep(1, 'pip', 'plover-sig', '1.0.2', '1.0.4')])),
+      deps(
+        root,
+        fakeExec(() => ({})),
+        mockPublishTimes({ 'plover-sig@1.0.4': OLD }),
+      ),
+    )
+    return { result, text: readText(root, 'requirements.txt') }
+  }
+
+  it('refuses a package pinned under several environment markers and edits nothing', async () => {
+    const text =
+      'plover-sig==1.0.0 ; python_version < "3.9"\nplover-sig==1.0.2 ; python_version >= "3.9"\n'
+    const run = await markerRun(text)
+    expect(run.result.steps[0]).toMatchObject({ status: 'skipped', reason: 'manual_specifier' })
+    expect(run.result.steps[0]?.detail).toContain('several environment markers')
+    expect(run.text).toBe(text)
+  })
+
+  it('refuses a marked pin beside an unmarked one', async () => {
+    const run = await markerRun('plover-sig==1.0.2\nplover-sig==1.0.1 ; sys_platform == "win32"\n')
+    expect(run.result.steps[0]).toMatchObject({ status: 'skipped', reason: 'manual_specifier' })
+  })
+
+  it('moves pins that share one marker, however it is spaced or quoted', async () => {
+    const run = await markerRun(
+      'plover-sig==1.0.2 ; python_version>=\'3.9\'\nplover-sig==1.0.2;python_version >= "3.9"\n',
+    )
+    expect(run.result.steps[0]).toMatchObject({ status: 'applied' })
+    expect(run.text).toBe(
+      'plover-sig==1.0.4 ; python_version>=\'3.9\'\nplover-sig==1.0.4;python_version >= "3.9"\n',
+    )
   })
 
   it('trusts PyPI publish times when the only index option names PyPI itself', async () => {
