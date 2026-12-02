@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -646,6 +647,88 @@ describe('real uv lock: metadata and workspaces in the shapes TOML allows', () =
 // composer
 
 describe('real composer update', () => {
+  it.skipIf(!available('composer', ['--version', '--no-plugins']) || !available('git'))(
+    'runs no version control tool to guess the root version, in the update or the install',
+    async () => {
+      const dirs: string[] = []
+      const made = (name: string) => {
+        const dir = tempDir(name)
+        dirs.push(dir)
+        return dir
+      }
+      try {
+        const dists = made('dists')
+        for (const [slug, version] of [
+          ['http', '3.1.0'],
+          ['uri', '1.2.0'],
+          ['uri', '1.2.4'],
+        ] as const) {
+          const manifest = JSON.stringify({ name: `kestrel/${slug}`, version })
+          writeFile(
+            join(dists, `${slug}-${version}.zip`),
+            storedZip({ 'composer.json': manifest, 'src/Kestrel.php': '<?php\n' }),
+          )
+        }
+        // git, hg, svn and fossil shims that leave a marker when composer starts them (the
+        // runner's own git calls carry no COMPOSER_NO_AUDIT) and then hand over or fail.
+        const shims = made('vcs-shims')
+        const markers = made('vcs-markers')
+        const realGit = spawnSync('sh', ['-c', 'command -v git'], {
+          encoding: 'utf8',
+        }).stdout.trim()
+        for (const tool of ['git', 'hg', 'svn', 'fossil']) {
+          const tail = tool === 'git' ? `exec ${JSON.stringify(realGit)} "$@"` : 'exit 1'
+          writeFile(
+            join(shims, tool),
+            `#!/bin/sh\nif [ -n "$COMPOSER_NO_AUDIT" ]; then touch ${JSON.stringify(join(markers, tool))}; fi\n${tail}\n`,
+          )
+          chmodSync(join(shims, tool), 0o755)
+        }
+        const base = baseEnv()
+        const env = {
+          ...base,
+          PATH: `${shims}:${base.PATH}`,
+          COMPOSER_HOME: made('composer-home'),
+          COMPOSER_CACHE_DIR: made('composer-cache'),
+          COMPOSER_NO_INTERACTION: '1',
+        }
+        const root = await fixtureRepo('real-composer', (dir) => {
+          const path = join(dir, 'composer.json')
+          writeFileSync(path, readFileSync(path, 'utf8').replaceAll('DISTS', dists))
+          const r = spawnSync(
+            'composer',
+            [
+              'update',
+              '--with',
+              'kestrel/uri:1.2.0',
+              '--no-install',
+              '--no-scripts',
+              '--no-plugins',
+              '--no-audit',
+            ],
+            { cwd: dir, env: { ...env, COMPOSER_ROOT_VERSION: 'dev-main' }, encoding: 'utf8' },
+          )
+          return r.status === 0 ? Promise.resolve() : Promise.reject(new Error(r.stderr))
+        })
+        dirs.push(root)
+        const { result } = await runApply(
+          inputs(
+            dispatch([toolStep(1, 'composer', 'composer.lock', 'kestrel/uri', '1.2.0', '1.2.4')], {
+              checks: 'full',
+            }),
+          ),
+          runnerDeps(root, env, { 'kestrel/uri@1.2.4': OLD }, 'composer'),
+        )
+        expect(result.steps.map((s) => [s.status, s.reason])).toEqual([['applied', null]])
+        expect(result.install).toMatchObject({ status: 'ok' })
+        expect(readdirSync(markers)).toEqual([])
+      } finally {
+        for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    120_000,
+  )
+
   it.skipIf(!available('composer', ['--version', '--no-plugins']))(
     'moves one package to the exact target and installs it in full mode, running no script',
     async () => {

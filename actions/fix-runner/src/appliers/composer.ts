@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync } from 'node:fs'
+import { lstatSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FixDispatchStep } from '@hinomi/shared'
@@ -43,13 +43,55 @@ export const COMPOSER_ENV: Readonly<Record<string, string>> = {
 
 let cache: string | null = null
 
+/** The root version when composer.json gives none: what composer guesses on a main branch. */
+export const DEFAULT_ROOT_VERSION = 'dev-main'
+
+const ROOT_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/
+
+/**
+ * The version of the root package, for COMPOSER_ROOT_VERSION: composer.json's `version`, else
+ * the first `dev-` branch of `extra.branch-alias` (so the alias applies as on that branch),
+ * else DEFAULT_ROOT_VERSION. Without it composer guesses the version by running git, then hg,
+ * fossil and svn in the project folder, where a committed bare repository or `.hg/hgrc` can
+ * name commands they run. composer.lock does not record the root version; it only matters to a
+ * package that requires the root package itself.
+ */
+export function rootVersionOf(composerJson: string | null): string {
+  let data: unknown
+  try {
+    data = composerJson === null ? null : parseJsonFile(composerJson).data
+  } catch {
+    return DEFAULT_ROOT_VERSION
+  }
+  if (!isJsonObject(data)) return DEFAULT_ROOT_VERSION
+  if (typeof data.version === 'string' && ROOT_VERSION.test(data.version.trim())) {
+    return data.version.trim()
+  }
+  const extra = isJsonObject(data.extra) ? data.extra : null
+  const aliases = extra && isJsonObject(extra['branch-alias']) ? extra['branch-alias'] : null
+  const branch = Object.keys(aliases ?? {}).find(
+    (key) => key.startsWith('dev-') && ROOT_VERSION.test(key),
+  )
+  return branch ?? DEFAULT_ROOT_VERSION
+}
+
+/** The project's composer.json read synchronously, null when it cannot be read. */
+function composerJsonOf(fs: RepoFs, root: string): string | null {
+  try {
+    return readFileSync(fs.absolute(repoJoin(root, 'composer.json')), 'utf8')
+  } catch {
+    return null
+  }
+}
+
 /**
  * COMPOSER_ENV plus a cache folder of this runner process, outside every checkout, so a
- * composer.json `config.cache-dir` cannot point the downloads at a folder of its choosing.
+ * composer.json `config.cache-dir` cannot point the downloads at a folder of its choosing, and
+ * COMPOSER_ROOT_VERSION, so composer runs no version control tool to guess the root version.
  */
-export function composerEnv(): Record<string, string> {
+export function composerEnv(rootVersion: string): Record<string, string> {
   cache ??= mkdtempSync(join(tmpdir(), 'hinomi-composer-'))
-  return { ...COMPOSER_ENV, COMPOSER_CACHE_DIR: cache }
+  return { ...COMPOSER_ENV, COMPOSER_CACHE_DIR: cache, COMPOSER_ROOT_VERSION: rootVersion }
 }
 
 /** How deep under vendor a committed symlink is looked for (vendor/<vendor>/<package>). */
@@ -156,7 +198,10 @@ async function lockedPackages(ctx: ProjectContext, name: string): Promise<Locked
 }
 
 /** The single `composer update` for the steps of one attempt, null when there is none. */
-export function composerUpdateCommand(steps: readonly FixDispatchStep[]): Command | null {
+export function composerUpdateCommand(
+  steps: readonly FixDispatchStep[],
+  rootVersion = DEFAULT_ROOT_VERSION,
+): Command | null {
   const targets = steps.flatMap(({ apply }) =>
     apply.type === 'lockfile_update' ? [`${apply.packageName}:${apply.to}`] : [],
   )
@@ -171,7 +216,7 @@ export function composerUpdateCommand(steps: readonly FixDispatchStep[]): Comman
       '--no-audit',
       ...COMPOSER_SAFE_FLAGS,
     ],
-    env: composerEnv(),
+    env: composerEnv(rootVersion),
   }
 }
 
@@ -267,8 +312,8 @@ export const composerApplier: Applier = {
 
   applyStep: checkStep,
 
-  lockfileInstall(_ctx, { steps }) {
-    return composerUpdateCommand(steps) ?? []
+  lockfileInstall(ctx, { steps }) {
+    return composerUpdateCommand(steps, rootVersionOf(composerJsonOf(ctx.fs, ctx.root))) ?? []
   },
 
   // Downloads and installs the locked packages without running any script or plugin, and not
@@ -278,7 +323,11 @@ export const composerApplier: Applier = {
     if (link) {
       return { refused: `${link} is a symlink, so composer install could write outside the repo` }
     }
-    return { file: 'composer', args: ['install', ...COMPOSER_SAFE_FLAGS], env: composerEnv() }
+    return {
+      file: 'composer',
+      args: ['install', ...COMPOSER_SAFE_FLAGS],
+      env: composerEnv(rootVersionOf(composerJsonOf(ctx.fs, ctx.root))),
+    }
   },
 
   checks: () => Promise.resolve([]),
