@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { access, mkdir, readFile as readFile$1, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, appendFileSync, constants, lstatSync, mkdtempSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, appendFileSync, constants, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -17682,11 +17682,34 @@ const COMPOSER_ENV = {
 	COMPOSER_BIN_DIR: "vendor/bin"
 };
 let cache = null;
-function composerEnv() {
+const DEFAULT_ROOT_VERSION = "dev-main";
+const ROOT_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+function rootVersionOf(composerJson) {
+	let data;
+	try {
+		data = composerJson === null ? null : parseJsonFile(composerJson).data;
+	} catch {
+		return DEFAULT_ROOT_VERSION;
+	}
+	if (!isJsonObject(data)) return DEFAULT_ROOT_VERSION;
+	if (typeof data.version === "string" && ROOT_VERSION.test(data.version.trim())) return data.version.trim();
+	const extra = isJsonObject(data.extra) ? data.extra : null;
+	const aliases = extra && isJsonObject(extra["branch-alias"]) ? extra["branch-alias"] : null;
+	return Object.keys(aliases ?? {}).find((key) => key.startsWith("dev-") && ROOT_VERSION.test(key)) ?? "dev-main";
+}
+function composerJsonOf(fs, root) {
+	try {
+		return readFileSync(fs.absolute(repoJoin(root, "composer.json")), "utf8");
+	} catch {
+		return null;
+	}
+}
+function composerEnv(rootVersion) {
 	cache ??= mkdtempSync(join(tmpdir(), "hinomi-composer-"));
 	return {
 		...COMPOSER_ENV,
-		COMPOSER_CACHE_DIR: cache
+		COMPOSER_CACHE_DIR: cache,
+		COMPOSER_ROOT_VERSION: rootVersion
 	};
 }
 const VENDOR_DEPTH = 2;
@@ -17764,7 +17787,7 @@ async function lockedPackages$1(ctx, name) {
 		return [];
 	}
 }
-function composerUpdateCommand(steps) {
+function composerUpdateCommand(steps, rootVersion = DEFAULT_ROOT_VERSION) {
 	const targets = steps.flatMap(({ apply }) => apply.type === "lockfile_update" ? [`${apply.packageName}:${apply.to}`] : []);
 	if (targets.length === 0) return null;
 	return {
@@ -17777,7 +17800,7 @@ function composerUpdateCommand(steps) {
 			"--no-audit",
 			...COMPOSER_SAFE_FLAGS
 		],
-		env: composerEnv()
+		env: composerEnv(rootVersion)
 	};
 }
 const READ_ONLY_REPOSITORY_TYPES = /* @__PURE__ */ new Set(["composer", "package"]);
@@ -17845,8 +17868,8 @@ const composerApplier = {
 		return ctx.publishTimes.publishedAt(name.toLowerCase(), version, PACKAGIST_API);
 	},
 	applyStep: checkStep$2,
-	lockfileInstall(_ctx, { steps }) {
-		return composerUpdateCommand(steps) ?? [];
+	lockfileInstall(ctx, { steps }) {
+		return composerUpdateCommand(steps, rootVersionOf(composerJsonOf(ctx.fs, ctx.root))) ?? [];
 	},
 	fullInstall(ctx) {
 		const link = vendorSymlink(ctx.fs, ctx.root);
@@ -17854,7 +17877,7 @@ const composerApplier = {
 		return {
 			file: "composer",
 			args: ["install", ...COMPOSER_SAFE_FLAGS],
-			env: composerEnv()
+			env: composerEnv(rootVersionOf(composerJsonOf(ctx.fs, ctx.root)))
 		};
 	},
 	checks: () => Promise.resolve([])

@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import { parseFixResult, type FixDispatchStep } from '@hinomi/shared'
 import { describe, expect, it } from 'vitest'
-import { composerApplier, composerLockPackages, repositoryProblem } from './appliers/composer.js'
+import {
+  composerApplier,
+  composerLockPackages,
+  repositoryProblem,
+  rootVersionOf,
+} from './appliers/composer.js'
 import { GO_ENV, parseGoMod } from './appliers/go.js'
 import { requirementPins } from './appliers/pip.js'
 import {
@@ -626,6 +631,8 @@ describe('composer', () => {
       expect(call.command.env).toMatchObject({
         COMPOSER_NO_AUDIT: '1',
         COMPOSER_VENDOR_DIR: 'vendor',
+        // No version in composer.json: composer must not guess it with git, hg, fossil or svn.
+        COMPOSER_ROOT_VERSION: 'dev-main',
       })
       // A cache outside the checkout, whatever composer.json's config.cache-dir says.
       const cacheDir = call.command.env?.COMPOSER_CACHE_DIR ?? ''
@@ -712,6 +719,26 @@ describe('composer and repositories read with a version control tool', () => {
     )
     expect(outcome).toMatchObject({ status: 'skipped', reason: 'manual_specifier' })
     expect(outcome.status !== 'edited' && outcome.detail).toContain('a path repository')
+  })
+})
+
+describe('the composer root version', () => {
+  it.each([
+    ['the version composer.json names', { version: '2.4.0' }, '2.4.0'],
+    [
+      'the branch of a branch alias',
+      { extra: { 'branch-alias': { 'dev-trunk': '3.x-dev' } } },
+      'dev-trunk',
+    ],
+    ['dev-main without either', {}, 'dev-main'],
+    ['dev-main for a version with shell syntax', { version: '1.0; touch x' }, 'dev-main'],
+  ])('is %s', (_label, json, want) => {
+    expect(rootVersionOf(JSON.stringify(json))).toBe(want)
+  })
+
+  it('is dev-main for a missing or unreadable composer.json', () => {
+    expect(rootVersionOf(null)).toBe('dev-main')
+    expect(rootVersionOf('{ nope')).toBe('dev-main')
   })
 })
 
