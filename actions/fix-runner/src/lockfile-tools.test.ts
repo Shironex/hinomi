@@ -760,8 +760,9 @@ describe('publish times of the new registries', () => {
     expect(await times.publishedAt('github.com/Kestrel/Codec', '1.4.3', GO_PROXY)).toEqual(
       new Date('2026-10-01T08:00:00Z'),
     )
+    // The newest file: one added to the release later is as new as its upload.
     expect(await times.publishedAt('plover-sig', '1.0.4', PYPI_API)).toEqual(
-      new Date('2026-10-02T08:30:00Z'),
+      new Date('2026-10-02T09:00:00Z'),
     )
     expect(await times.publishedAt('kestrel/uri', '1.2.4', PACKAGIST_API)).toEqual(
       new Date('2026-10-03T00:00:00Z'),
@@ -769,5 +770,16 @@ describe('publish times of the new registries', () => {
     expect(await times.publishedAt('kestrel/uri', '1.2.9', PACKAGIST_API)).toBeNull()
     expect(await times.publishedAt('plover-sig', '9.9.9', PYPI_API)).toBeNull()
     expect(urls).toEqual([goUrl, pypiUrl, packagistUrl, `${PYPI_API}plover-sig/9.9.9/json`])
+  })
+
+  it('gives PyPI no time when a file has none or the release has no files', async () => {
+    const missing = `${PYPI_API}plover-sig/1.0.5/json`
+    const empty = `${PYPI_API}plover-sig/1.0.6/json`
+    const { times } = recording({
+      [missing]: { urls: [{ upload_time_iso_8601: '2026-10-02T09:00:00Z' }, {}] },
+      [empty]: { urls: [] },
+    })
+    expect(await times.publishedAt('plover-sig', '1.0.5', PYPI_API)).toBeNull()
+    expect(await times.publishedAt('plover-sig', '1.0.6', PYPI_API)).toBeNull()
   })
 })

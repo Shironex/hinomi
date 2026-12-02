@@ -3,9 +3,16 @@ import type { Npmrc } from './npmrc.js'
 
 // Publish times from the npm registry (the `time` map of a package document), the crates.io
 // API (`created_at` of a version), the Go module proxy (`Time` of a version's .info), PyPI
-// (the earliest `upload_time_iso_8601` of a release's files) and Packagist (`time` of a
+// (the latest `upload_time_iso_8601` of a release's files) and Packagist (`time` of a
 // version in the p2 metadata). The apply job has no secrets, so only public
 // metadata is read and nothing is sent but the package name and version.
+//
+// The Go proxy's `Time` and Packagist's `time` are the time of the tagged commit, which its
+// author sets: a version can be made to look older than it is. Neither registry publishes a
+// time of its own per version that is cheap to read (the Go module index lists versions by
+// when the proxy first saw them, but only as a feed from a start time, not per module), so
+// for Go and composer the release age floor holds against honest publishers only
+// (docs/design/fix-runner.md, section 22).
 
 export type HttpFetch = (
   url: string,
@@ -196,19 +203,23 @@ export function goPublishTimes(fetchImpl: HttpFetch): PublishTimes {
   }
 }
 
-/** PyPI lookups: `<name>/<version>/json`, the earliest upload among the release's files. */
+/**
+ * PyPI lookups: `<name>/<version>/json`, the latest upload among the release's files. Files can
+ * be added to a release long after its first upload, and the one the lock picks may be one of
+ * them, so the release is as new as its newest file. Null when any file has no upload time.
+ */
 export function pypiPublishTimes(fetchImpl: HttpFetch): PublishTimes {
   const document = jsonDocuments(fetchImpl)
   return {
     async publishedAt(packageName, version) {
       const url = `${PYPI_API}${encodeURIComponent(packageName)}/${encodeURIComponent(version)}/json`
       const body = (await document(url)) as { urls?: unknown } | null
-      if (!Array.isArray(body?.urls)) return null
-      const times = body.urls
-        .map((file) => toDate((file as { upload_time_iso_8601?: unknown }).upload_time_iso_8601))
-        .filter((date): date is Date => date !== null)
-        .sort((a, b) => a.getTime() - b.getTime())
-      return times[0] ?? null
+      if (!Array.isArray(body?.urls) || body.urls.length === 0) return null
+      const times = body.urls.map((file) =>
+        toDate((file as { upload_time_iso_8601?: unknown } | null)?.upload_time_iso_8601),
+      )
+      if (times.some((date) => date === null)) return null
+      return new Date(Math.max(...times.map((date) => date?.getTime() ?? 0)))
     },
   }
 }

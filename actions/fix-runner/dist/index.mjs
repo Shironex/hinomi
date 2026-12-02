@@ -15568,8 +15568,10 @@ function pypiPublishTimes(fetchImpl) {
 	return { async publishedAt(packageName, version) {
 		const url = `${PYPI_API}${encodeURIComponent(packageName)}/${encodeURIComponent(version)}/json`;
 		const body = await document(url);
-		if (!Array.isArray(body?.urls)) return null;
-		return body.urls.map((file) => toDate(file.upload_time_iso_8601)).filter((date) => date !== null).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+		if (!Array.isArray(body?.urls) || body.urls.length === 0) return null;
+		const times = body.urls.map((file) => toDate(file?.upload_time_iso_8601));
+		if (times.some((date) => date === null)) return null;
+		return new Date(Math.max(...times.map((date) => date?.getTime() ?? 0)));
 	} };
 }
 function packagistPublishTimes(fetchImpl) {
