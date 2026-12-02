@@ -13,7 +13,13 @@ import type { Repositories } from '../repository/index.js'
 import { parseLockfile, type OsvClient } from '../sources/osv/index.js'
 import type { RepoScan } from './collect.js'
 import { isFixable } from './fixes.js'
-import { buildFixPlan, bumpLevel, saveScanPlans, type RepoLockfiles } from './plans.js'
+import {
+  buildFixPlan,
+  bumpLevel,
+  packageManagerOf,
+  saveScanPlans,
+  type RepoLockfiles,
+} from './plans.js'
 import { listRankedFindings } from './views.js'
 
 // Fictional repos of the kestrel-co org and made up packages only.
@@ -975,5 +981,14 @@ describe('saveScanPlans target check', () => {
       'clean',
       'clean',
     ])
+  })
+})
+
+describe('packageManagerOf', () => {
+  it('reads own lockfile names only, never a name on the prototype', () => {
+    expect(packageManagerOf('web/composer.lock')).toBe('composer')
+    for (const name of ['constructor', '__proto__', 'toString', 'web/hasOwnProperty']) {
+      expect(packageManagerOf(name)).toBe('unknown')
+    }
   })
 })

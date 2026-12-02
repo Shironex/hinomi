@@ -195,7 +195,7 @@ describe('osvEcosystemOf', () => {
   })
 
   it('leaves out RubyGems, which the fix runner never updates', () => {
-    for (const name of ['rubygems', 'RubyGems', 'maven', 'nuget']) {
+    for (const name of ['rubygems', 'RubyGems', 'maven', 'nuget', 'constructor', '__proto__']) {
       expect(osvEcosystemOf(name)).toBeNull()
     }
   })

@@ -71,7 +71,8 @@ const OSV_ECOSYSTEMS: Record<string, OsvEcosystem> = {
 }
 
 export function osvEcosystemOf(ecosystem: string): OsvEcosystem | null {
-  return OSV_ECOSYSTEMS[ecosystem] ?? null
+  // Own keys only: `constructor` or `__proto__` must not resolve through the prototype.
+  return Object.hasOwn(OSV_ECOSYSTEMS, ecosystem) ? (OSV_ECOSYSTEMS[ecosystem] ?? null) : null
 }
 
 const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
