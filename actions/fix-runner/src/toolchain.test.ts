@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { runDetect } from './pipeline.js'
+import { choosePhp } from './php-version.js'
 import { nodeRepoFs } from './repo-fs.js'
 import { FIXTURES, commitAll, dispatch, fixtureRepo, git, inputs, step } from './testing.js'
 import {
@@ -155,6 +156,38 @@ describe('runDetect toolchains', () => {
     expect(await findPhpVersion(fs, 'missing')).toBe(DEFAULT_PHP_VERSION)
     await fs.write('composer.json', JSON.stringify({ require: { php: '*' } }))
     expect(await findPhpVersion(fs, '.')).toBe(DEFAULT_PHP_VERSION)
+  })
+
+  it.each([
+    ['>=5.3', '7.2'],
+    ['>=7.0 <7.4', '7.2'],
+    ['5.6.* | ^7.4', '7.4'],
+    ['^7.1 || ^8.0', '7.2'],
+    ['7.4.*', '7.4'],
+    ['~8.1', '8.1'],
+    ['7.0 - 7.3', '7.2'],
+    ['>=8.1, <8.2.3', '8.1'],
+    ['^8.2', '8.2'],
+  ])('takes the lowest PHP line composer runs on that require.php %s allows', (php, line) => {
+    expect(choosePhp(JSON.stringify({ require: { php } }))).toEqual({
+      version: line,
+      problem: null,
+    })
+  })
+
+  it.each([['^5.6'], ['~7.1.0'], ['<7.2'], ['7.4.3'], ['>=9.0']])(
+    'says why composer cannot run when require.php %s allows no line',
+    (php) => {
+      const choice = choosePhp(JSON.stringify({ require: { php } }))
+      expect(choice.version).toBe(DEFAULT_PHP_VERSION)
+      expect(choice.problem).toContain(`requires PHP ${php}`)
+    },
+  )
+
+  it('runs composer on 7.2 at least when the platform php is older', () => {
+    const json = { require: { php: '>=5.3' }, config: { platform: { php: '5.6.40' } } }
+    expect(choosePhp(JSON.stringify(json))).toEqual({ version: '7.2', problem: null })
+    expect(choosePhp('{ not json')).toEqual({ version: DEFAULT_PHP_VERSION, problem: null })
   })
 
   it('reads engines.node from package.json when there is no version file', async () => {
