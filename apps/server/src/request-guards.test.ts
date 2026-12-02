@@ -329,6 +329,14 @@ describe('Host allowlist', () => {
     expect((await get('/api/health', 'other.example.dev')).status).toBe(421)
   })
 
+  it('logs one line once the per-start cap of logged hosts is full', async () => {
+    api = createTestApi()
+    for (let i = 0; i < 102; i++) await get('/api/health', `h${i}.evil.example.dev`)
+    const lines = api.logger.lines.filter((l) => l.message.includes(' Host '))
+    expect(lines).toHaveLength(101)
+    expect(lines.at(-1)?.message).toMatch(/further refused hosts are not logged/)
+  })
+
   it('turns off with HINOMI_ALLOWED_HOSTS=*', async () => {
     api = createTestApi({ allowedHosts: ['*'] })
     expect((await get('/api/health', 'anything.example.dev')).status).toBe(200)

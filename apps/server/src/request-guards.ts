@@ -47,6 +47,7 @@ function fromTrustedProxy(peer: string | undefined, access: AccessOptions): bool
 export function hostGuard(options: RequestGuardOptions): MiddlewareHandler {
   const allowed = createHostAllowlist(options)
   const logged = new Set<string>()
+  let capNoted = false
   return async (c, next) => {
     const verdict = allowed(c.req.header('host'))
     if (verdict.ok) return next()
@@ -62,6 +63,12 @@ export function hostGuard(options: RequestGuardOptions): MiddlewareHandler {
       options.log.warn(
         'access: refused a request for a Host Hinomi is not known by (DNS rebinding guard). If you reach Hinomi at this name, add it to HINOMI_ALLOWED_HOSTS',
         { host },
+      )
+    } else if (!logged.has(host) && !capNoted) {
+      capNoted = true
+      options.log.warn(
+        'access: the refused Host log is full; further refused hosts are not logged until a restart',
+        { loggedHosts: MAX_LOGGED_HOSTS },
       )
     }
     return c.json(
