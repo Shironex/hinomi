@@ -1,5 +1,7 @@
 export type { ApiDeps } from './deps.js'
-export { errorHandler } from './http.js'
+export { errorBody, errorHandler, HttpError, readJson, send } from './http.js'
 export { MAX_BODY_BYTES, registerApiRoutes, type ApiOptions } from './register.js'
 export type { NotificationsApiOptions } from './routes/notifications.js'
 export { createSourceTesters, type SourceTesters } from './source-testers.js'
+export { allSourceHealth, scanStatus } from './routes/system.js'
+export { latestPlans, tierOf, toFindingEvent, toFindingGuard } from './serialize.js'
