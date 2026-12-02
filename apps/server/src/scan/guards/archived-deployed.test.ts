@@ -4,7 +4,7 @@ import type { DeploymentRow, RepoRow } from '../../db/schema.js'
 import type { RepoScan } from '../collect.js'
 import type { SourceProbe } from '../ownership.js'
 import { indexOverrides } from '../overrides.js'
-import { evaluateArchivedDeployed } from './archived-deployed.js'
+import { evaluateArchivedDeployed, newlyArchivedRepos } from './archived-deployed.js'
 import { context, deployment, reasonOf, repo, resultFor } from './network-fixtures.js'
 import type { GuardContext, GuardSubjectResult } from './types.js'
 
@@ -225,6 +225,94 @@ describe('archived_deployed', () => {
     )
     unarchived.index.byRepo.set(ledger.id, [monorepo])
     expect(resultFor(evaluateArchivedDeployed(unarchived), monorepo.id).level).toBeNull()
+  })
+
+  describe('when a repo has no answer beside a turned off, archived one', () => {
+    const suite = deployment(8, 'kestrel-suite', { repoId: harbor.id })
+    /** harbor is archived and turned off; ledger hit a passing error (rate limit). */
+    function suiteContext() {
+      const ctx = contextWith(
+        [suite],
+        new Map([
+          [harbor, { health: health(harbor, { archived: true }) }],
+          [ledger, { health: { status: 'error', error: 'rate limited' } as const }],
+        ]),
+      )
+      ctx.index.byRepo.set(ledger.id, [suite])
+      const overrides = indexOverrides([repoOverride(harbor.id)], ctx.index)
+      return { ...ctx, overrides }
+    }
+
+    it('leaves the row alone: a turned off entry never counts while a checked repo is undecided', () => {
+      expect(resultFor(evaluateArchivedDeployed(suiteContext()), suite.id).level).toBeNull()
+    })
+
+    it('carries the undecided repo entry of the last scan over into the evidence', () => {
+      const before = {
+        check: 'archived_deployed',
+        repos: [
+          {
+            repoId: harbor.id,
+            repo: 'kestrel-co/harbor',
+            renamedTo: null,
+            archived: true,
+            pushedAt: null,
+            result: 'fail',
+            reason: null,
+            turnedOff: false,
+          },
+          {
+            repoId: ledger.id,
+            repo: 'kestrel-co/ledger',
+            renamedTo: null,
+            archived: true,
+            pushedAt: null,
+            result: 'fail',
+            reason: null,
+            turnedOff: false,
+          },
+        ],
+        reason: null,
+      }
+      const ctx = { ...suiteContext(), previousEvidence: () => before }
+      const result = resultFor(evaluateArchivedDeployed(ctx), suite.id)
+      // ledger failed last time and stays in the evidence, so the row keeps its level.
+      expect(result.level).toBe('fail')
+      const repos = evidenceOf(result)?.repos
+      expect(repos?.map((r) => [r.repo, r.result, r.turnedOff])).toEqual([
+        ['kestrel-co/harbor', 'fail', true],
+        ['kestrel-co/ledger', 'fail', false],
+      ])
+    })
+  })
+
+  describe('newly archived repos after a scan one repo could not answer', () => {
+    const suite = deployment(9, 'kestrel-suite', { repoId: harbor.id })
+    const scanWith = (ledgerHealth: RepoScan['health'], previous: unknown) => {
+      const ctx = contextWith(
+        [suite],
+        new Map([
+          [harbor, { health: health(harbor, { archived: true }) }],
+          [ledger, { health: ledgerHealth }],
+        ]),
+      )
+      ctx.index.byRepo.set(ledger.id, [suite])
+      const result = resultFor(
+        evaluateArchivedDeployed({ ...ctx, previousEvidence: () => previous }),
+        suite.id,
+      )
+      return result.level === null ? null : result.evidence
+    }
+
+    it('does not announce the repo again once it answers (still archived)', () => {
+      const first = scanWith(health(ledger, { archived: true }), undefined)
+      // Scan 2: ledger is rate limited; its entry is carried over, not dropped.
+      const second = scanWith({ status: 'error', error: 'rate limited' }, first)
+      expect(second).toMatchObject({ repos: [{ repoId: harbor.id }, { repoId: ledger.id }] })
+      // Scan 3: ledger answers again and is still archived: nothing is new.
+      const third = scanWith(health(ledger, { archived: true }), second)
+      expect(newlyArchivedRepos(second, third as never)).toBeNull()
+    })
   })
 
   describe('with a repo override on one repo of a deployment', () => {

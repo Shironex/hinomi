@@ -123,6 +123,19 @@ describe('handing archived_deployed blind spots over to the guard', () => {
     expect(guardRow(web)).toMatchObject({ state: 'open', guardLevel: 'fail' })
   })
 
+  it('hands a repo over only once the outcome judged that repo itself', async () => {
+    const ledger = webAlsoRunsLedger()
+    const harborRow = oldBlindSpot()
+    const ledgerRow = oldBlindSpot(ledger)
+    // harbor-web fails on harbor alone; ledger had no answer (rate limited) and is not in it.
+    await scan([fail(web, harbor), { subject: { deploymentId: jobs.id }, level: 'pass' }])
+    expect(repos.findings.get(harborRow.id)?.state).toBe('fixed')
+    expect(repos.findings.get(ledgerRow.id)?.state).toBe('open')
+    // Once ledger is judged too, its old row hands over.
+    await scan([fail(web, harbor, ledger), { subject: { deploymentId: jobs.id }, level: 'pass' }])
+    expect(repos.findings.get(ledgerRow.id)?.state).toBe('fixed')
+  })
+
   it('carries a snooze over to every guard row that opened, with its reason and end', async () => {
     const old = oldBlindSpot()
     const until = new Date('2026-12-01T00:00:00Z')

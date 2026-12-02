@@ -63,6 +63,11 @@ export interface GuardContext {
    * on its own (PER_REPO_CHECKS) reads it to leave a turned off repo out of the level.
    */
   overrides?: OverrideIndex
+  /**
+   * The evidence stored on a subject's finding from an earlier scan (filled by `runGuards`), for
+   * a check that carries what it knew over when a source cannot answer this time.
+   */
+  previousEvidence?: (check: GuardCheck, subject: GuardSubject) => unknown
   now: Date
 }
 
