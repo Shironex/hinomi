@@ -6187,7 +6187,7 @@ const ecosystemSchema = _enum([
 	"other"
 ]);
 const dependencyScopeSchema = _enum(["runtime", "dev"]);
-const isoDate$6 = datetime({ offset: true });
+const isoDate$7 = datetime({ offset: true });
 const advisoryRecordSchema = object({
 	ghsaId: string(),
 	cveIds: array(string()),
@@ -6199,7 +6199,7 @@ const advisoryRecordSchema = object({
 	description: string().nullable().optional(),
 	vulnerableRange: string(),
 	firstPatched: string().nullable(),
-	publishedAt: isoDate$6.nullable()
+	publishedAt: isoDate$7.nullable()
 });
 const repoAlertRecordSchema = object({
 	owner: string(),
@@ -6210,11 +6210,11 @@ const repoAlertRecordSchema = object({
 	ecosystem: ecosystemSchema,
 	scope: dependencyScopeSchema.nullable(),
 	manifestPath: string().nullable(),
-	createdAt: isoDate$6,
-	dismissedAt: isoDate$6.nullable()
+	createdAt: isoDate$7,
+	dismissedAt: isoDate$7.nullable()
 });
 const dismissedAlertRecordSchema = repoAlertRecordSchema.extend({
-	dismissedAt: isoDate$6,
+	dismissedAt: isoDate$7,
 	dismissReason: string().nullable(),
 	dismissComment: string().nullable()
 });
@@ -6235,7 +6235,7 @@ const repoHealthSchema = object({
 	defaultBranch: string(),
 	visibility: repoVisibilitySchema,
 	alertsEnabled: boolean().nullable(),
-	pushedAt: isoDate$6.nullable()
+	pushedAt: isoDate$7.nullable()
 });
 const accountRepoSchema = object({
 	owner: string(),
@@ -6244,7 +6244,7 @@ const accountRepoSchema = object({
 	fork: boolean(),
 	defaultBranch: string().nullable(),
 	visibility: repoVisibilitySchema,
-	pushedAt: isoDate$6.nullable()
+	pushedAt: isoDate$7.nullable()
 });
 const githubConnectionSchema = object({
 	login: string(),
@@ -6440,7 +6440,7 @@ const supportStatusSchema = object({
 });
 
 // ../../packages/shared/src/api.ts
-const isoDate$5 = datetime({ offset: true });
+const isoDate$6 = datetime({ offset: true });
 const id$3 = number$1().int().positive();
 const API_ERROR_CODES = [
 	"bad_request",
@@ -6448,8 +6448,11 @@ const API_ERROR_CODES = [
 	"invalid_json",
 	"payload_too_large",
 	"unsupported_media_type",
+	"unauthorized",
+	"forbidden",
 	"not_found",
 	"conflict",
+	"rate_limited",
 	"secret_key_missing",
 	"not_supported",
 	"internal",
@@ -6472,7 +6475,7 @@ const repoRefSchema = object({
 	fullName: string(),
 	archived: boolean(),
 	alertsEnabled: boolean().nullable(),
-	lastScannedAt: isoDate$5.nullable()
+	lastScannedAt: isoDate$6.nullable()
 });
 const deploymentRefSchema = object({
 	id: id$3,
@@ -6517,7 +6520,7 @@ const checkOverrideRefSchema = object({
 	id: id$3,
 	scope: _enum(["deployment", "repo"]),
 	reason: string(),
-	createdAt: isoDate$5
+	createdAt: isoDate$6
 });
 const findingGuardSchema = object({
 	check: guardCheckSchema,
@@ -6539,7 +6542,7 @@ const findingListItemSchema = object({
 	patchedInLockfile: boolean(),
 	state: findingStateSchema,
 	stateReason: string().nullable(),
-	stateUntil: isoDate$5.nullable(),
+	stateUntil: isoDate$6.nullable(),
 	stateUntilNewAdvisory: boolean(),
 	scope: findingScopeSchema,
 	sources: array(reporterSchema),
@@ -6552,9 +6555,9 @@ const findingListItemSchema = object({
 	installedVersion: string().nullable(),
 	repo: repoRefSchema.nullable(),
 	deployments: array(deploymentRefSchema),
-	firstSeenAt: isoDate$5,
-	lastSeenAt: isoDate$5,
-	fixedAt: isoDate$5.nullable()
+	firstSeenAt: isoDate$6,
+	lastSeenAt: isoDate$6,
+	fixedAt: isoDate$6.nullable()
 });
 const findingEventSchema = object({
 	id: id$3,
@@ -6563,10 +6566,10 @@ const findingEventSchema = object({
 	fromState: findingStateSchema.nullable(),
 	toState: findingStateSchema.nullable(),
 	reason: string().nullable(),
-	until: isoDate$5.nullable(),
+	until: isoDate$6.nullable(),
 	untilNewAdvisory: boolean(),
 	actor: _enum(["system", "user"]),
-	at: isoDate$5
+	at: isoDate$6
 });
 const severityCountsSchema = object({
 	critical: number$1().int(),
@@ -6588,8 +6591,8 @@ const scanRunSchema = object({
 	id: id$3,
 	trigger: scanTriggerSchema,
 	status: scanRunStatusSchema,
-	startedAt: isoDate$5,
-	finishedAt: isoDate$5.nullable(),
+	startedAt: isoDate$6,
+	finishedAt: isoDate$6.nullable(),
 	durationMs: number$1().int().nullable(),
 	sourceResults: partialRecord(sourceKindSchema, scanSourceResultSchema),
 	findingsOpened: number$1().int(),
@@ -6606,14 +6609,14 @@ const sourceSchema = object({
 	appId: string().nullable(),
 	installationId: string().nullable(),
 	hasToken: boolean(),
-	lastOkAt: isoDate$5.nullable(),
-	lastErrorAt: isoDate$5.nullable(),
+	lastOkAt: isoDate$6.nullable(),
+	lastErrorAt: isoDate$6.nullable(),
 	lastError: string().nullable(),
 	repoCount: number$1().int().nonnegative(),
 	deploymentCount: number$1().int().nonnegative(),
 	docker: dockerSourceConfigSchema.nullable().optional(),
-	createdAt: isoDate$5,
-	updatedAt: isoDate$5
+	createdAt: isoDate$6,
+	updatedAt: isoDate$6
 });
 const sourcesResponseSchema = object({
 	sources: array(sourceSchema),
@@ -6699,8 +6702,8 @@ const sourceHealthSchema = object({
 		"disabled",
 		"missing_token"
 	]),
-	lastOkAt: isoDate$5.nullable(),
-	lastErrorAt: isoDate$5.nullable(),
+	lastOkAt: isoDate$6.nullable(),
+	lastErrorAt: isoDate$6.nullable(),
 	lastError: string().nullable()
 });
 const activityItemSchema = findingEventSchema.extend({ finding: object({
@@ -6814,7 +6817,7 @@ const fixPlanStepSchema = object({
 	riskReasons: array(fixPlanRiskReasonSchema),
 	note: string().nullable(),
 	apply: fixPlanApplySchema,
-	releasedAt: isoDate$5.nullable(),
+	releasedAt: isoDate$6.nullable(),
 	releaseAge: releaseAgeSchema,
 	targetCheck: fixPlanTargetCheckSchema.optional()
 });
@@ -6822,7 +6825,7 @@ const fixPlanUnfixedSchema = object({
 	...fixPlanTargetFields,
 	installed: array(string()),
 	blocker: _enum(["no_patch", "too_new"]),
-	availableAt: isoDate$5.nullable()
+	availableAt: isoDate$6.nullable()
 });
 const fixPlanSummarySchema = object({
 	findings: object({
@@ -6849,7 +6852,7 @@ const fixPlanSchema = object({
 	version: literal(1),
 	repo: repoRefSchema,
 	scanRunId: id$3,
-	createdAt: isoDate$5,
+	createdAt: isoDate$6,
 	projects: array(fixPlanProjectSchema),
 	steps: array(fixPlanStepSchema),
 	unfixed: array(fixPlanUnfixedSchema),
@@ -6859,7 +6862,7 @@ const fixPlanSchema = object({
 const fixPlanRefSchema = object({
 	repoId: id$3,
 	scanRunId: id$3,
-	createdAt: isoDate$5,
+	createdAt: isoDate$6,
 	summary: fixPlanSummarySchema
 });
 const fixPlanQuerySchema = strictObject({ scan: number().int().positive().optional() });
@@ -6945,7 +6948,7 @@ const overviewResponseSchema = object({
 	tiers: record(findingTierSchema, number$1().int()),
 	tierSeverity: record(findingTierSchema, severityCountsSchema),
 	lastScan: scanRunSchema.nullable(),
-	nextScanAt: isoDate$5.nullable(),
+	nextScanAt: isoDate$6.nullable(),
 	sources: array(sourceHealthSchema),
 	recentActivity: array(activityItemSchema),
 	topFixes: array(fixItemSchema),
@@ -6998,15 +7001,15 @@ const findingNotificationSchema = object({
 	channelKind: string().nullable(),
 	event: string(),
 	eventId: id$3,
-	sentAt: isoDate$5
+	sentAt: isoDate$6
 });
 const findingDetailSchema = findingListItemSchema.extend({
 	advisory: advisorySummarySchema.extend({
 		aliases: array(string()),
 		cvssVector: string().nullable(),
 		vulnerableRanges: array(string()),
-		publishedAt: isoDate$5.nullable(),
-		withdrawnAt: isoDate$5.nullable(),
+		publishedAt: isoDate$6.nullable(),
+		withdrawnAt: isoDate$6.nullable(),
 		description: string().nullable()
 	}).nullable(),
 	versions: object({
@@ -7032,7 +7035,7 @@ const findingDetailSchema = findingListItemSchema.extend({
 const reason = string().trim().min(1, "A reason is required").max(500);
 const deferFields = {
 	reason,
-	until: isoDate$5.refine((value) => Date.parse(value) > nowMs(), { message: "The expiry must be in the future" }).optional(),
+	until: isoDate$6.refine((value) => Date.parse(value) > nowMs(), { message: "The expiry must be in the future" }).optional(),
 	untilNewAdvisory: literal(true).optional()
 };
 const oneExpiry = (value) => value.until === void 0 !== (value.untilNewAdvisory === void 0);
@@ -7072,7 +7075,7 @@ const bulkFindingsResponseSchema = object({
 const repoOverrideSchema = object({
 	repo: repoRefSchema,
 	note: string().nullable(),
-	createdAt: isoDate$5
+	createdAt: isoDate$6
 });
 const deploymentItemSchema = deploymentRefSchema.extend({
 	source: object({
@@ -7085,9 +7088,9 @@ const deploymentItemSchema = deploymentRefSchema.extend({
 	image: string().nullable(),
 	gitRepository: string().nullable(),
 	gitBranch: string().nullable(),
-	lastDeployedAt: isoDate$5.nullable(),
-	firstSeenAt: isoDate$5,
-	lastSeenAt: isoDate$5,
+	lastDeployedAt: isoDate$6.nullable(),
+	firstSeenAt: isoDate$6,
+	lastSeenAt: isoDate$6,
 	mapping: _enum([
 		"auto",
 		"override",
@@ -7130,8 +7133,8 @@ const deployRecordSchema = object({
 	status: string(),
 	commit: string().nullable(),
 	commitMessage: string().nullable(),
-	startedAt: isoDate$5.nullable(),
-	finishedAt: isoDate$5.nullable(),
+	startedAt: isoDate$6.nullable(),
+	finishedAt: isoDate$6.nullable(),
 	webhook: boolean(),
 	rollback: boolean()
 });
@@ -7167,7 +7170,7 @@ const repoSourceRefSchema = object({
 });
 const repoSourceSeenSchema = repoSourceRefSchema.extend({
 	alertsReadable: boolean().nullable(),
-	lastSeenAt: isoDate$5
+	lastSeenAt: isoDate$6
 });
 const repoSourceViewSchema = object({
 	current: repoSourceRefSchema.nullable(),
@@ -7188,17 +7191,17 @@ const repoReleaseSchema = object({
 	tier: releaseTierModeSchema,
 	status: repoReleaseStatusSchema,
 	latestTag: string().nullable(),
-	latestAt: isoDate$5.nullable(),
+	latestAt: isoDate$6.nullable(),
 	installers: boolean().nullable(),
 	installerAssets: array(string()),
-	checkedAt: isoDate$5.nullable(),
+	checkedAt: isoDate$6.nullable(),
 	openFindings: number$1().int().nonnegative(),
 	fixedOnDefaultBranch: number$1().int().nonnegative(),
 	lockfileMissing: boolean()
 });
 const repoRuntimePinSchema = runtimePinRecordSchema.extend({
 	ref: string(),
-	scannedAt: isoDate$5,
+	scannedAt: isoDate$6,
 	disagrees: boolean()
 });
 const repoSupportLinesSchema = object({
@@ -7219,8 +7222,8 @@ const checkOverrideSchema = object({
 	deployment: deploymentRefSchema.nullable(),
 	repo: repoRefSchema.nullable(),
 	reason: string(),
-	createdAt: isoDate$5,
-	updatedAt: isoDate$5
+	createdAt: isoDate$6,
+	updatedAt: isoDate$6
 });
 const checkOverridesQuerySchema = strictObject({
 	check: csvOf(overridableCheckSchema).optional(),
@@ -7302,17 +7305,17 @@ const scanStatusSchema = discriminatedUnion("state", [
 	object({ state: literal("unconfigured") }),
 	object({
 		state: literal("queued"),
-		nextScanAt: isoDate$5.nullable()
+		nextScanAt: isoDate$6.nullable()
 	}),
 	object({
 		state: literal("idle"),
-		lastScanAt: isoDate$5,
-		nextScanAt: isoDate$5.nullable()
+		lastScanAt: isoDate$6,
+		nextScanAt: isoDate$6.nullable()
 	}),
 	object({
 		state: literal("scanning"),
 		scanRunId: id$3,
-		startedAt: isoDate$5,
+		startedAt: isoDate$6,
 		phase: scanPhaseSchema,
 		done: number$1().int().nonnegative(),
 		total: number$1().int().nonnegative(),
@@ -7320,7 +7323,7 @@ const scanStatusSchema = discriminatedUnion("state", [
 	}),
 	object({
 		state: literal("failed"),
-		lastScanAt: isoDate$5.nullable(),
+		lastScanAt: isoDate$6.nullable(),
 		message: string()
 	})
 ]);
@@ -13659,7 +13662,7 @@ const FIX_DISPATCH_MAX_STEPS = 200;
 const CHECK_OUTPUT_MAX_CHARS = 4e3;
 const FIX_AGENT_PRESETS = ["claude-code", "stub"];
 const fixAgentPresetSchema = _enum(FIX_AGENT_PRESETS);
-const isoDate$4 = datetime({ offset: true });
+const isoDate$5 = datetime({ offset: true });
 const id$2 = number$1().int().positive();
 const count = number$1().int().nonnegative();
 const NPM_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
@@ -13738,7 +13741,7 @@ const dispatchStepFields = object({
 	level: bumpLevelSchema,
 	apply: fixDispatchApplySchema,
 	advisories: array(advisoryKey).max(100),
-	releasedAt: isoDate$4.nullable(),
+	releasedAt: isoDate$5.nullable(),
 	releaseAge: releaseAgeSchema
 });
 function stepProblems(step) {
@@ -13787,11 +13790,11 @@ const fixChecksModeSchema = _enum(["full", "install"]);
 const fixDispatchV1Schema = object({
 	schema: literal(FIX_DISPATCH_SCHEMA),
 	runId: string().min(1).max(64).regex(RUN_ID),
-	dispatchedAt: isoDate$4,
+	dispatchedAt: isoDate$5,
 	plan: object({
 		version: literal(1),
 		scanRunId: id$2,
-		createdAt: isoDate$4
+		createdAt: isoDate$5
 	}),
 	repo: object({
 		id: id$2,
@@ -13837,11 +13840,11 @@ const fixReleaseAgeCheckSchema = object({
 	stepId: string().min(1).max(512),
 	packageName: loosePackageName,
 	version: looseVersion,
-	publishedAt: isoDate$4.nullable(),
+	publishedAt: isoDate$5.nullable(),
 	gateDays: count,
 	gateSource: string().max(100),
 	status: releaseAgeSchema,
-	eligibleAt: isoDate$4.nullable()
+	eligibleAt: isoDate$5.nullable()
 });
 const output = {
 	output: string().max(CHECK_OUTPUT_MAX_CHARS).nullable(),
@@ -13905,7 +13908,7 @@ const fixResultV1Schema = object({
 		deletions: count
 	}).nullable(),
 	agent: fixAgentReportSchema.optional(),
-	finishedAt: isoDate$4
+	finishedAt: isoDate$5
 });
 var FixPayloadError = class extends Error {
 	name = "FixPayloadError";
@@ -13987,7 +13990,7 @@ const FIX_RUNNER_KINDS = [
 const fixRunnerKindSchema = _enum(FIX_RUNNER_KINDS);
 const FIX_RUN_KINDS = ["fix", "majors"];
 const fixRunKindSchema = _enum(FIX_RUN_KINDS);
-const isoDate$3 = datetime({ offset: true });
+const isoDate$4 = datetime({ offset: true });
 const id$1 = number$1().int().positive();
 const fixRunSchema = object({
 	id: id$1,
@@ -14018,26 +14021,26 @@ const fixRunSchema = object({
 	}).nullable(),
 	result: fixResultV1Schema.nullable(),
 	at: object({
-		created: isoDate$3,
-		dispatched: isoDate$3.nullable(),
-		started: isoDate$3.nullable(),
-		completed: isoDate$3.nullable(),
-		pushed: isoDate$3.nullable(),
-		prOpened: isoDate$3.nullable(),
-		checksUpdated: isoDate$3.nullable(),
-		merged: isoDate$3.nullable(),
-		closed: isoDate$3.nullable(),
-		deployed: isoDate$3.nullable(),
-		rescanned: isoDate$3.nullable(),
-		ended: isoDate$3.nullable(),
-		stateChanged: isoDate$3
+		created: isoDate$4,
+		dispatched: isoDate$4.nullable(),
+		started: isoDate$4.nullable(),
+		completed: isoDate$4.nullable(),
+		pushed: isoDate$4.nullable(),
+		prOpened: isoDate$4.nullable(),
+		checksUpdated: isoDate$4.nullable(),
+		merged: isoDate$4.nullable(),
+		closed: isoDate$4.nullable(),
+		deployed: isoDate$4.nullable(),
+		rescanned: isoDate$4.nullable(),
+		ended: isoDate$4.nullable(),
+		stateChanged: isoDate$4
 	})
 });
 const fixRunTrackingSchema = object({
-	lastPolledAt: isoDate$3.nullable(),
-	nextPollAt: isoDate$3.nullable(),
+	lastPolledAt: isoDate$4.nullable(),
+	nextPollAt: isoDate$4.nullable(),
 	lastError: string().nullable(),
-	pausedUntil: isoDate$3.nullable()
+	pausedUntil: isoDate$4.nullable()
 });
 const FIX_RUN_DEPLOY_STATUSES = [
 	"waiting",
@@ -14055,9 +14058,9 @@ const fixRunDeploymentSchema = object({
 		id: string(),
 		commit: string(),
 		relation: fixRunDeployRelationSchema,
-		finishedAt: isoDate$3.nullable()
+		finishedAt: isoDate$4.nullable()
 	}).nullable(),
-	checkedAt: isoDate$3.nullable(),
+	checkedAt: isoDate$4.nullable(),
 	error: string().nullable()
 });
 const FIX_RUN_WARNING_CODES = ["watch_paths_skip", "deploy_not_seen"];
@@ -14066,7 +14069,7 @@ const fixRunWarningSchema = object({
 	code: fixRunWarningCodeSchema,
 	deploymentId: id$1.nullable(),
 	message: string(),
-	at: isoDate$3
+	at: isoDate$4
 });
 const FIX_RUN_VERIFY_AFTER = [
 	"deploy",
@@ -14087,7 +14090,7 @@ const fixRunVerificationSchema = object({
 	scan: object({
 		kind: _enum(["repo", "full"]),
 		scanRunId: id$1.nullable(),
-		at: isoDate$3
+		at: isoDate$4
 	}).nullable(),
 	targeted: array(id$1),
 	cleared: array(id$1),
@@ -14095,7 +14098,7 @@ const fixRunVerificationSchema = object({
 	new: array(id$1),
 	attempts: number$1().int().nonnegative(),
 	lastError: string().nullable(),
-	nextAttemptAt: isoDate$3.nullable()
+	nextAttemptAt: isoDate$4.nullable()
 });
 const fixRunAfterMergeSchema = discriminatedUnion("expects", [object({
 	expects: literal("deploy"),
@@ -14120,19 +14123,19 @@ const GITHUB_WEBHOOK_EVENTS = [
 	"ping"
 ];
 const githubWebhookEventSchema = _enum(GITHUB_WEBHOOK_EVENTS);
-const isoDate$2 = datetime({ offset: true });
+const isoDate$3 = datetime({ offset: true });
 const githubWebhookSettingsSchema = object({
 	enabled: boolean(),
 	secretSet: boolean(),
-	secretCreatedAt: isoDate$2.nullable(),
+	secretCreatedAt: isoDate$3.nullable(),
 	canStoreSecret: boolean(),
 	includePush: boolean(),
 	path: string(),
 	dedicatedPort: number$1().int().nullable(),
 	events: array(githubWebhookEventSchema),
-	lastDeliveryAt: isoDate$2.nullable(),
+	lastDeliveryAt: isoDate$3.nullable(),
 	lastDeliveryEvent: string().nullable(),
-	lastErrorAt: isoDate$2.nullable(),
+	lastErrorAt: isoDate$3.nullable(),
 	lastError: string().nullable()
 });
 const updateGithubWebhookRequestSchema = strictObject({
@@ -14153,6 +14156,23 @@ const githubWebhookAckSchema = object({ status: _enum([
 const healthResponseSchema = object({
 	status: literal("ok"),
 	version: string()
+});
+
+// ../../packages/shared/src/mcp.ts
+const isoDate$2 = datetime({ offset: true });
+const mcpSettingsSchema = object({
+	enabled: boolean(),
+	tokenSet: boolean(),
+	tokenCreatedAt: isoDate$2.nullable(),
+	lastUsedAt: isoDate$2.nullable(),
+	lastFailureAt: isoDate$2.nullable(),
+	failedAttempts: number$1().int().nonnegative(),
+	path: string()
+});
+const updateMcpRequestSchema = strictObject({ enabled: boolean() });
+const generateMcpTokenResponseSchema = object({
+	token: string(),
+	settings: mcpSettingsSchema
 });
 
 // ../../packages/shared/src/registry-credentials.ts
