@@ -248,8 +248,8 @@ class ApplyRun {
       const after = await this.deps.fs.readBytes(path)
       const was = before[index] ?? null
       if (was === null ? after !== null : after === null || !was.equals(after)) {
-        outputs.push(`the lockfile install changed ${path}, which it must leave as it was`)
-        return { ok: false, output: outputs.join('\n') }
+        const changed = `error: the lockfile install changed ${path}, which it must leave as it was`
+        return { ok: false, output: [changed, ...outputs].join('\n') }
       }
     }
     return { ok: true, output: outputs.join('\n') }
