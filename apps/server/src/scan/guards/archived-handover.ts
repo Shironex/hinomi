@@ -51,6 +51,17 @@ function badRepoIds(outcome: GuardOutcome): number[] {
 }
 
 /**
+ * True when the deployment's outcome judged this repo: its entry is in the evidence (a repo
+ * GitHub could not answer for has none, unless the last scan's entry was carried over). An
+ * outcome without archived evidence, or none at all, judged nothing.
+ */
+function repoDecided(outcome: GuardOutcome | undefined, repoId: number): boolean {
+  if (!outcome) return false
+  if (outcome.evidence?.check !== 'archived_deployed') return outcome.level === 'pass'
+  return outcome.evidence.repos.some((r) => r.repoId === repoId)
+}
+
+/**
  * Hands open `archived_deployed` blind spot rows over to the guard, in two steps.
  *
  * Carry over, per deployment, in the scan its guard row opens: when every repo that makes the
@@ -123,7 +134,9 @@ export function handOverArchivedBlindSpots(
         }
         continue
       }
-      if (deployments.every((d) => decided.has(d.id))) markFixed(findings, row, now, MOVED_TO_GUARD)
+      if (deployments.every((d) => repoDecided(decided.get(d.id), row.repoId!))) {
+        markFixed(findings, row, now, MOVED_TO_GUARD)
+      }
     }
   })
   return out.filter((c) => !(silenced.has(c.findingId) && ANNOUNCED.has(c.change)))

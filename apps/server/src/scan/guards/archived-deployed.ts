@@ -86,6 +86,12 @@ function failingRepoIds(stored: unknown): Set<number> {
   )
 }
 
+/** The entries of a stored archived_deployed evidence by repo id (empty when it is not one). */
+function storedEntries(stored: unknown): Map<number, ArchivedRepoEntry> {
+  const parsed = archivedDeployedEvidenceSchema.safeParse(stored)
+  return new Map(parsed.success ? parsed.data.repos.map((r) => [r.repoId, r]) : [])
+}
+
 /**
  * A repo of the deployment counts as archived now that did not before, at the same `fail` level:
  * that is worse news (a snooze set for the first repo must not hide it), so it escalates.
@@ -115,19 +121,29 @@ export function evaluateArchivedDeployed(ctx: GuardContext): GuardSubjectResult[
       continue
     }
     const entries: ArchivedRepoEntry[] = []
+    const stored = storedEntries(ctx.previousEvidence?.('archived_deployed', subject))
     let undecided = false
+    let allTurnedOff = true
     for (const id of ids) {
       // An override on this repo turns off its entry only, never the deployment's other repos.
       const turnedOff = ctx.overrides?.covering('archived_deployed', { repoId: id }) != null
+      if (!turnedOff) allTurnedOff = false
       const scan = ctx.scans.get(id)
       const entry = scan ? archivedEntry(scan) : null
       if (entry) entries.push({ ...entry, turnedOff })
-      else if (!turnedOff) undecided = true
+      else if (!turnedOff) {
+        undecided = true
+        // Keep what the last scan knew of this repo, so the evidence (and what counts as newly
+        // archived next scan) does not lose it while GitHub cannot answer.
+        const before = stored.get(id)
+        if (before) entries.push({ ...before, turnedOff: false })
+      }
     }
-    // The level comes from the repos still checked; when every repo is turned off it is theirs,
-    // and the override covering the deployment accepts the finding.
+    // The level comes from the repos still checked. Only when every repo of the deployment is
+    // turned off is it theirs (the override covering the deployment accepts the finding); a
+    // turned off entry never counts while a still checked repo has no answer.
     const active = entries.filter((e) => !e.turnedOff)
-    const judged = active.length > 0 || entries.length === 0 ? active : entries
+    const judged = allTurnedOff ? entries : active
     const level = worstResult(judged.map((e) => e.result))
     // A repo GitHub could not answer for this time only matters while nothing else fails.
     if (undecided && level !== 'fail') {
