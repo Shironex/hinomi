@@ -73,7 +73,7 @@ runs:
   steps:
     - name: Set up Node
       if: inputs.setup_node == 'true'
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: ${{ inputs.node_version_file != '' && inputs.node_version_file || '' }}
         node-version: ${{ inputs.node_version_file == '' && 'lts/*' || '' }}
@@ -118,7 +118,7 @@ runs:
 
     - name: Set up Rust
       if: inputs.setup_rust == 'true'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-10-16
       with:
         toolchain: stable
 
@@ -145,7 +145,7 @@ runs:
     # command with GOTOOLCHAIN=local, so nothing downloads another toolchain after this step.
     - name: Set up Go
       if: inputs.setup_go == 'true'
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ inputs.go_version_file }}
         cache: false
